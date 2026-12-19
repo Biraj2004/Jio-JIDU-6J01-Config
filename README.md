@@ -2,13 +2,13 @@
 
 A generalized, privacy-safe **OpenWrt 25.12** router migration and optimization toolkit (tested on **JioRouter AX6000 `JIDU 6401` / `JIDU6J01`**, MediaTek Filogic 830 `MT7986A`) paired with **NetPulse 6J01**—a responsive, read-only browser diagnostics and bufferbloat benchmarking lab hosted directly from `/docs` via GitHub Pages.
 
-> **Live Web App (NetPulse 6J01):** **[https://biraj2004.github.io/JIDU-6J01-OpenWrt-Config/](https://biraj2004.github.io/JIDU-6J01-OpenWrt-Config/)**
+> **Live Web App (NetPulse 6J01):** **[https://biraj2004.github.io/Jio-JIDU-6J01-Config/](https://biraj2004.github.io/Jio-JIDU-6J01-Config/)**
 
 ---
 
 ## Quick Links
 
-- **[Live Diagnostics Workbench — NetPulse 6J01](https://biraj2004.github.io/JIDU-6J01-OpenWrt-Config/)** — Browser-based LAN/Wi-Fi hop, unloaded latency, download/upload loaded bufferbloat (`A+`–`F`), DNS-over-HTTPS, and SQM reference lab.
+- **[Live Diagnostics Workbench — NetPulse 6J01](https://biraj2004.github.io/Jio-JIDU-6J01-Config/)** — Browser-based LAN/Wi-Fi hop, unloaded latency, download/upload loaded bufferbloat (`A+`–`F`), DNS-over-HTTPS, and SQM reference lab.
 - **[Step-by-Step OpenWrt Router Replacement & Optimization Guide](./ROUTER-SETUP-GUIDE.md)** — Complete runbook covering pre-flight checks, second-hand hardware health auditing (NAND wear, ECC, thermals, PHY CRC), WSL flashing, **WAN MAC cloning** (zero ISP re-binding), RF & AQL (`2500/2500 µs`) tuning, optional `150 Mbps+` **SQM (`CAKE`)**, optional isolated **WireGuard Split-Tunnel VPN** with fail-closed kill switch, and instant physical rollback.
 - **[`docs/`](./docs)** — Static production build of **NetPulse 6J01** (served via GitHub Pages with zero Actions workflows).
 - **[`web/`](./web)** — Source code (`Vite + React 19 + TypeScript + Tailwind CSS v4 + Motion + Phosphor Icons`).

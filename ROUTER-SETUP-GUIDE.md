@@ -2,7 +2,7 @@
 
 A generalized, privacy-safe, start-to-finish blueprint for replacing a legacy ISP or consumer router with **OpenWrt 25.12** (tested on **JioRouter AX6000 `JIDU 6401` / `JIDU6J01`**, MediaTek Filogic 830 `MT7986A` quad-core ARMv8, `483 MiB` usable RAM, `256 MiB` SPI-NAND). It covers second-hand hardware health auditing, WSL flashing, zero-downtime **WAN MAC cloning**, Wi-Fi & multi-core latency tuning, **NetPulse 6J01** bufferbloat benchmarking, optional **SQM (`CAKE`)**, and an optional isolated **WireGuard Split-Tunnel VPN** with a fail-closed kill switch.
 
-> **Live Companion Tool:** Run browser-based LAN, Wi-Fi, bufferbloat (`A+`–`F`), and DNS diagnostics anytime at **[NetPulse 6J01](https://biraj2004.github.io/JIDU-6J01-OpenWrt-Config/)**.
+> **Live Companion Tool:** Run browser-based LAN, Wi-Fi, bufferbloat (`A+`–`F`), and DNS diagnostics anytime at **[NetPulse 6J01](https://biraj2004.github.io/Jio-JIDU-6J01-Config/)**.
 
 > **Important Safety Rule Before Starting:** Never connect both your old router and your new OpenWrt router to the ONU/ONT at the same time once they share the same WAN MAC and IP. Always unplug the old router from the ONU first before plugging the ONU cable into the new router's **WAN** port.
 
@@ -267,7 +267,7 @@ grep -q "/etc/hotplug.d/net/99-aql-limit" /etc/sysupgrade.conf || echo "/etc/hot
 **When to keep SQM disabled vs. enabled:**
 
 - **Keep SQM disabled (`enabled='0'`)** if your plan is below `150 Mbps`, if you prefer full raw headline throughput, or if Stage 5 (`AQL 2500/2500` + `packet_steering='2'` + `fq_codel`) already keeps your loaded latency Grade `A`–`B`.
-- **Enable CAKE SQM** on `150 Mbps+` plans when multiple devices stream/download simultaneously while someone games or uses voice calls and you see download bufferbloat Grade `C`–`F` in **[NetPulse 6J01](https://biraj2004.github.io/JIDU-6J01-OpenWrt-Config/)**.
+- **Enable CAKE SQM** on `150 Mbps+` plans when multiple devices stream/download simultaneously while someone games or uses voice calls and you see download bufferbloat Grade `C`–`F` in **[NetPulse 6J01](https://biraj2004.github.io/Jio-JIDU-6J01-Config/)**.
 
 > **Why CAKE shaped throughput reads ~4.6% lower:** `CAKE` (`overhead 18`) shapes Layer-2 Ethernet frames *including* packet headers, so TCP payload speed equals roughly `shaped_kbps × 0.954`. Start around `85%`–`92%` of your measured line speed (for example, `137000` / `137000` kbps or `128000` / `136000` kbps on a `150 Mbps` symmetric fiber plan). Note that SQM requires `flow_offloading='0'`.
 
@@ -310,7 +310,7 @@ tc -s qdisc show dev ifb4wan | head -n 4
 
 ## 4. Network & Bufferbloat Benchmarking (`NetPulse 6J01`)
 
-Verify your router under idle, download saturation, upload saturation, and DNS queries using **[NetPulse 6J01](https://biraj2004.github.io/JIDU-6J01-OpenWrt-Config/)** (or [Waveform Bufferbloat Test](https://www.waveform.com/tools/bufferbloat)):
+Verify your router under idle, download saturation, upload saturation, and DNS queries using **[NetPulse 6J01](https://biraj2004.github.io/Jio-JIDU-6J01-Config/)** (or [Waveform Bufferbloat Test](https://www.waveform.com/tools/bufferbloat)):
 
 | Bufferbloat Grade | Added Latency Under Load (`+Δ ms`) | Real-World Experience |
 | :--- | :--- | :--- |
