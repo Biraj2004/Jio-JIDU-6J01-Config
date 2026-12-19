@@ -55,7 +55,7 @@ Log into your existing router's admin page and write down these exact values:
 
 If you bought a used `JIDU 6401` (`JIDU6J01`), OpenWrt telemetry can verify internal wear objectively after flashing:
 
-- **What Telemetry Measures:** SPI-NAND vendor/size, bad physical erase blocks (`bad_peb_count`), per-block erase counts (`max_ec` / `mean_ec`), ECC failures vs. corrected bitflips across MTD partitions, intact `Factory` RF EEPROM calibration, Wi-Fi `SER` firmware crash registers, SoC/RF thermals (`hwmon`), and Ethernet PHY CRC/FCS/align errors.
+- **What Telemetry Measures:** SPI-NAND vendor/size, **overall NAND flash health percentage (out of `100%`)**, bad physical erase blocks (`bad_peb_count`), per-block erase counts (`max_ec` / `mean_ec`), ECC failures vs. corrected bitflips across MTD partitions, intact `Factory` RF EEPROM calibration, Wi-Fi `SER` firmware crash registers, SoC/RF thermals (`hwmon`), and Ethernet PHY CRC/FCS/align errors.
 - **What Telemetry Cannot Measure:** Neither U-Boot nor OpenWrt stores a factory manufacture date or lifetime power-on hours, and software cannot inspect physical electrolytic capacitors or the external **12V DC power adapter** (often the first part to age on used units).
 
 ### Step 0C — Read-Only Hardware Health Audit (Post-Flash SSH)
@@ -69,11 +69,24 @@ echo "=== THERMALS ==="
 for h in /sys/class/hwmon/hwmon*; do
   echo "$(cat $h/name 2>/dev/null): $(cat $h/temp1_input 2>/dev/null) (crit=$(cat $h/temp1_crit 2>/dev/null))"
 done
-echo "=== NAND & UBI WEAR ==="
+echo "=== NAND & UBI WEAR & HEALTH (%) ==="
 dmesg | grep -iE "spi-nand|ubi0: good PEBs|ubi0: max/mean"
+ECC_FAIL=0
 for m in /sys/class/mtd/mtd[0-9]; do
-  echo "$(basename $m) ($(cat $m/name)): bad=$(cat $m/bad_blocks) ecc_fail=$(cat $m/ecc_failures) corr_bits=$(cat $m/corrected_bits)"
+  EF=$(cat "$m/ecc_failures" 2>/dev/null || echo 0)
+  ECC_FAIL=$((ECC_FAIL + EF))
+  echo "$(basename $m) ($(cat $m/name)): bad=$(cat $m/bad_blocks) ecc_fail=$EF corr_bits=$(cat $m/corrected_bits)"
 done
+MAX_EC=$(cat /sys/class/ubi/ubi0/max_ec 2>/dev/null || echo 0)
+BAD_PEB=$(cat /sys/class/ubi/ubi0/bad_peb_count 2>/dev/null || echo 0)
+RES_PEB=$(cat /sys/class/ubi/ubi0/reserved_for_bad 2>/dev/null || echo 38)
+[ "$RES_PEB" -le 0 ] 2>/dev/null && RES_PEB=38
+awk -v ec="$MAX_EC" -v bad="$BAD_PEB" -v res="$RES_PEB" -v ef="$ECC_FAIL" 'BEGIN {
+  eh = (1 - (ec / 100000)) * 100; if (eh < 0) eh = 0;
+  sh = (1 - (bad / res)) * 100;   if (sh < 0) sh = 0;
+  hp = (ef > 0) ? 0 : (eh < sh ? eh : sh);
+  printf "NAND Health: %.2f%% / 100%% (Erase Endurance: %.2f%% [max_ec=%d/100000] | Spare Pool: %.2f%% [bad=%d/%d] | ECC Failures: %d)\n", hp, eh, ec, sh, bad, res, ef;
+}'
 echo "=== WIFI EEPROM & CRASH REGISTERS ==="
 for p in phy0 phy1; do
   echo "--- $p ---"
@@ -92,9 +105,10 @@ Evaluate the results against this rubric:
 
 | Hardware Metric | Healthy (Pass) | Caution (Watch) | Degraded (Avoid / Replace) |
 | :--- | :--- | :--- | :--- |
-| **`ubi0 bad_peb_count`** | `0` bad blocks | `1`–`5` static factory marks | Increasing over time (`> 10`) |
-| **`ubi0 max_ec` / `mean_ec`** | `< 500` erases | `500`–`3,000` erases | `> 10,000` erases |
-| **`mtd* ecc_failures`** | `0` on all partitions | `0` (rising `corrected_bits`) | Any `ecc_failures > 0` |
+| **`NAND Flash Health (%)`** | `95.00% – 100%` *(`>= 99.5%` near-new)* | `80.00% – 94.99%` | `< 80.00%` or any `ecc_failures > 0` |
+| **`ubi0 bad_peb_count`** | `0` bad blocks (`100%` spare pool) | `1`–`5` static marks (`87%`–`97%` pool) | Increasing (`> 10` / `< 74%` pool) |
+| **`ubi0 max_ec` / `mean_ec`** | `< 500` erases (`>= 99.50%` SLC life) | `500`–`3,000` (`97.00%`–`99.50%`) | `> 10,000` erases (`< 90.00%`) |
+| **`mtd* ecc_failures`** | `0` on all partitions | `0` (rising `corrected_bits`) | Any `ecc_failures > 0` (`0%` health) |
 | **`cpu_thermal` (Idle / Load)** | `35`–`55 °C` / `< 75 °C` | `55`–`70 °C` idle | `> 85 °C` sustained |
 | **`mt7915_phy0/1` RF Temps** | `45`–`70 °C` (`< 75 °C`) | `75`–`90 °C` | `> 95 °C` (`110 °C` crit) |
 | **Wi-Fi `SER` & `eeprom`** | All `0x00000000` + `none` offset | Isolated single recovery | Non-zero / missing caldata |
