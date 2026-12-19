@@ -1,0 +1,114 @@
+@import "tailwindcss";
+@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource-variable/jetbrains-mono";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: oklch(0.972 0.004 220);
+  --color-surface: oklch(0.995 0.002 220);
+  --color-surface-muted: oklch(0.948 0.006 220);
+  --color-border: oklch(0.885 0.009 220);
+  --color-border-strong: oklch(0.775 0.012 220);
+
+  --color-ink: oklch(0.18 0.016 235);
+  --color-ink-muted: oklch(0.45 0.016 235);
+  --color-ink-subtle: oklch(0.57 0.012 235);
+
+  --color-signal: oklch(0.535 0.145 166);
+  --color-signal-soft: oklch(0.942 0.036 166);
+  --color-signal-ink: oklch(0.31 0.095 166);
+
+  --color-warn: oklch(0.67 0.155 70);
+  --color-warn-soft: oklch(0.952 0.04 75);
+  --color-warn-ink: oklch(0.41 0.11 65);
+
+  --color-danger: oklch(0.565 0.195 25);
+  --color-danger-soft: oklch(0.952 0.038 25);
+  --color-danger-ink: oklch(0.41 0.14 25);
+}
+
+:root {
+  --ease-out-expo: cubic-bezier(0.23, 1, 0.32, 1);
+  --space-shell-x: clamp(0.875rem, 3.2vw, 2.75rem);
+  --space-shell-y: clamp(1rem, 2.4vw, 2.25rem);
+  --space-panel: clamp(1rem, 2.1vw, 1.5rem);
+  --space-gap: clamp(0.75rem, 1.6vw, 1.25rem);
+  --text-hero: clamp(1.6rem, 3.1vw, 2.55rem);
+  --text-kpi: clamp(1.45rem, 2.5vw, 2.25rem);
+  --text-grade: clamp(1.9rem, 3vw, 2.75rem);
+  --text-title: clamp(0.98rem, 1.3vw, 1.15rem);
+  --chart-height: clamp(11.5rem, 24vw, 16.5rem);
+}
+
+@layer base {
+  html {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    overflow-x: clip;
+    background-image: radial-gradient(
+      circle at 86% 4%,
+      oklch(0.935 0.024 166 / 0.42),
+      transparent 40%
+    );
+  }
+
+  button:not(:disabled),
+  select:not(:disabled),
+  a[href],
+  [role="tab"]:not([aria-disabled="true"]),
+  summary {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  input:disabled {
+    cursor: not-allowed;
+  }
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.btn-tactile {
+  transition:
+    transform 160ms var(--ease-out-expo),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.btn-tactile:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.btn-tactile:focus-visible,
+.field-focus:focus-visible {
+  outline: 2px solid var(--color-signal);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .btn-tactile {
+    transition: none;
+  }
+  .btn-tactile:active:not(:disabled) {
+    transform: none;
+  }
+}

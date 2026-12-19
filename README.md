@@ -1,0 +1,63 @@
+# OpenWrt `JIDU 6401` (`JIDU6J01`) Router Setup Guide & NetPulse 6J01
+
+A generalized, privacy-safe **OpenWrt 25.12** router migration and optimization toolkit (tested on **JioRouter AX6000 `JIDU 6401` / `JIDU6J01`**, MediaTek Filogic 830 `MT7986A`) paired with **NetPulse 6J01**—a responsive, read-only browser diagnostics and bufferbloat benchmarking lab hosted directly from `/docs` via GitHub Pages.
+
+> **Live Web App (NetPulse 6J01):** **[https://biraj2004.github.io/JIDU-6J01-OpenWrt-Config/](https://biraj2004.github.io/JIDU-6J01-OpenWrt-Config/)**
+
+---
+
+## Quick Links
+
+- **[Live Diagnostics Workbench — NetPulse 6J01](https://biraj2004.github.io/JIDU-6J01-OpenWrt-Config/)** — Browser-based LAN/Wi-Fi hop, unloaded latency, download/upload loaded bufferbloat (`A+`–`F`), DNS-over-HTTPS, and SQM reference lab.
+- **[Step-by-Step OpenWrt Router Replacement & Optimization Guide](./ROUTER-SETUP-GUIDE.md)** — Complete runbook covering pre-flight checks, second-hand hardware health auditing (NAND wear, ECC, thermals, PHY CRC), WSL flashing, **WAN MAC cloning** (zero ISP re-binding), RF & AQL (`2500/2500 µs`) tuning, optional `150 Mbps+` **SQM (`CAKE`)**, optional isolated **WireGuard Split-Tunnel VPN** with fail-closed kill switch, and instant physical rollback.
+- **[`docs/`](./docs)** — Static production build of **NetPulse 6J01** (served via GitHub Pages with zero Actions workflows).
+- **[`web/`](./web)** — Source code (`Vite + React 19 + TypeScript + Tailwind CSS v4 + Motion + Phosphor Icons`).
+
+---
+
+## What NetPulse 6J01 Measures
+
+| Stage / Feature | What It Tests | Why It Matters |
+| :--- | :--- | :--- |
+| **1. LAN / Wi-Fi Hop** | 15 local HTTP timing probes to your gateway (`http://192.168.1.1`, `192.168.0.1`, `10.0.0.1`, or custom URL) | Isolates wireless airtime jitter & wall attenuation from ISP issues *(run locally over `http://` via `npm run preview` to bypass browser HTTPS mixed-content blocks)* |
+| **2. Unloaded Internet Ping** | 24 uncached probes (`min`, `median`, `avg`, `p95`, `max`, consecutive jitter, RFC-3550 jitter, packet loss %) | Establishes baseline latency stability before bandwidth saturation |
+| **3. Download + Loaded Ping** | 3 concurrent `ReadableStream` download streams (`speed.cloudflare.com/__down`) while polling `cloudflare-dns.com` on an isolated HTTP/2 origin | Measures sustained/peak Mbps and download-induced queue bloat |
+| **4. Upload + Loaded Ping** | 4 concurrent `XMLHttpRequest` (`4 MiB`) upload streams (`speed.cloudflare.com/__up`) with live `onprogress` + separate-origin ping | Measures upload Mbps and upload bufferbloat critical for gaming & video calls |
+| **5. Bufferbloat Grade (`A+`–`F`) & Matrix** | Worst added latency (`+Δ ms = loaded median − idle median`), Gaming/Calls/4K/Web suitability, Speed vs. Bloat (`CAKE`) reference, interactive charts, and 6-point diagnostic matrix | Grades queue health (`< 5 ms` `A+` through `>= 200 ms` `F`) and helps decide whether Stage 6 SQM (`CAKE`) is needed |
+| **6. DNS-over-HTTPS** | Uncached DoH queries against Cloudflare (`1.1.1.1`) & Google (`8.8.8.8`) | Verifies fast, consistent name resolution |
+
+---
+
+## Router Guide Highlights (`ROUTER-SETUP-GUIDE.md`)
+
+1. **Pre-Flight & Second-Hand Hardware Health Audit:** Read-only SSH checks for SPI-NAND erase counts (`max_ec` / `mean_ec`), `bad_peb_count`, MTD `ecc_failures`, `hwmon` CPU/RF temperatures, Wi-Fi `SER` crash registers, and Ethernet `ethtool -S` CRC counters.
+2. **WSL Flashing (`JIDU 6401` / `JIDU6J01`):** Step-by-step Ubuntu/WSL prerequisites (`python3`, `requests`, `openssh-client`, `sshpass`) and safe Ethernet flashing instructions.
+3. **Zero-Ticket Cutover (`WAN MAC Cloning` + Non-Colliding LAN):** Keeps your previous router untouched on its own subnet so rolling back is a single cable swap.
+4. **Low-Latency Tuning:** `HE40` (5 GHz) / `HE20` (2.4 GHz), `disassoc_low_ack='0'`, `uapsd='0'`, all-core `packet_steering='2'`, and persistent `aql_txq_limit` (`2500/2500 µs`) via `/etc/rc.local` + hotplug + `/etc/sysupgrade.conf`.
+5. **Optional `150 Mbps+` SQM (`CAKE`) & Isolated WireGuard VPN:** Opt-in `layer_cake.qos` (`nat dual-dsthost ingress`) for multi-device fairness, plus an optional `192.168.20.1/24` VPN SSID with `flow_offloading='0'`, `1340`-byte TCP MSS clamp, `pbr` strict enforcement, and fail-closed `fw4` kill switch.
+
+---
+
+## Host on GitHub Pages (No Workflows Needed)
+
+1. Push this repository (`main` branch) to GitHub.
+2. Open **Settings → Pages** in your GitHub repository.
+3. Under **Build and deployment**, set **Source** to **Deploy from a branch**, select **`main`**, and set the folder to **`/docs`**.
+
+---
+
+## Local Development & Verification
+
+```sh
+cd web
+npm install
+npm test           # runs unit, regex, and edge-case tests
+npm run build      # type-checks and builds static assets into ../docs
+npm run preview    # serves ../docs locally over http:// at http://127.0.0.1:4173
+```
+
+---
+
+## Privacy & Security
+
+All personal router backups (`*.tar.gz`, `backup-*`), ISP credentials, personal setup logs (`JIDU-6J01-OpenWrt-Config-Log.md`), screenshots (`Open-WRT-Setup/`, `Tp-Link-Setup/`), and flashing binaries/scripts (`Flash 6J01 - Files/`, `*.ubi`, `*.bin`) are excluded in [`.gitignore`](./.gitignore) so only generalized configuration templates and public web assets are tracked in Git.

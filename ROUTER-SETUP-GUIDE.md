@@ -1,0 +1,465 @@
+# OpenWrt Router Replacement & Optimization Guide (`JIDU 6401` / `JIDU6J01` & Filogic `MT7986`)
+
+A generalized, privacy-safe, start-to-finish blueprint for replacing a legacy ISP or consumer router with **OpenWrt 25.12** (tested on **JioRouter AX6000 `JIDU 6401` / `JIDU6J01`**, MediaTek Filogic 830 `MT7986A` quad-core ARMv8, `483 MiB` usable RAM, `256 MiB` SPI-NAND). It covers second-hand hardware health auditing, WSL flashing, zero-downtime **WAN MAC cloning**, Wi-Fi & multi-core latency tuning, **NetPulse 6J01** bufferbloat benchmarking, optional **SQM (`CAKE`)**, and an optional isolated **WireGuard Split-Tunnel VPN** with a fail-closed kill switch.
+
+> **Live Companion Tool:** Run browser-based LAN, Wi-Fi, bufferbloat (`A+`–`F`), and DNS diagnostics anytime at **[NetPulse 6J01](https://biraj2004.github.io/JIDU-6J01-OpenWrt-Config/)**.
+
+> **Important Safety Rule Before Starting:** Never connect both your old router and your new OpenWrt router to the ONU/ONT at the same time once they share the same WAN MAC and IP. Always unplug the old router from the ONU first before plugging the ONU cable into the new router's **WAN** port.
+
+---
+
+## 1. Use Case, Architecture & Core Engineering Rules
+
+Replacing a primary home router cleanly means matching what your ISP expects on the **WAN** port while keeping your **LAN** subnet separate from your old router. Putting OpenWrt *behind* your old router causes Double NAT, higher ping, and port issues; swapping it *directly onto the ONT/ONU* eliminates all of that while keeping your old router untouched as an instant physical backup.
+
+**Core Engineering Rules:**
+
+- **Rule 1 — Non-Colliding LAN Subnet (`192.168.1.1/24`):** Keep OpenWrt on `192.168.1.1/24` when replacing a `192.168.0.1/24` router on a bridged/static ONT. Avoids IP collisions and keeps your old router ready for instant cable-swap rollback.
+- **Rule 2 — WAN MAC Cloning + Explicit DNS (`peerdns='0'`):** Copy your old router's WAN MAC onto OpenWrt's `wan` device and configure static DNS with `dnsmasq` caching. Satisfies ISP MAC-IP binding immediately without calling support.
+- **Rule 3 — Through-Wall RF Balance (`HE40` on 5 GHz, `HE20` on 2.4 GHz):** Use `40 MHz` (`HE40`) on 5 GHz for `100`–`300 Mbps` plans (half the noise pickup of `80 MHz`, better wall penetration) and `20 MHz` (`HE20`) on 2.4 GHz, with `disassoc_low_ack='0'` and `uapsd='0'` to stop phones from dropping during idle sleep.
+- **Rule 4 — All-Core Packet Steering + Persistent AQL (`2500/2500 µs`):** Spread receive packet processing across all 4 CPU cores (`rps_cpus=f`) and cap Wi-Fi Airtime Queue Limits (`aql_txq_limit`) so driver transmit queues stay shallow under load.
+- **Rule 5 — Optional Paid VPN Isolation (Section 5):** Keep everyday gaming, streaming, and LAN devices on `192.168.1.1/24` (`wan`), and isolate VPN traffic onto its own `192.168.20.1/24` subnet and 5 GHz SSID with a fail-closed firewall kill switch.
+
+### Logical Interface Map
+
+| Logical Layer | Interface / Device | Subnet / Channel / Tuning | Role |
+| :--- | :--- | :--- | :--- |
+| **Upstream ONT / ISP** | `wan` (`wan@eth0`, `1000Mb/s Full`) | `<ISP_STATIC_IP>/<MASK>`, GW `<ISP_GATEWAY>`, MAC `<OLD_WAN_MAC>` | Cloned MAC + Static/DHCP WAN; zero-ticket cutover |
+| **Direct Home LAN** | `lan` (`br-lan`: `lan1`–`lan4` + APs) | `192.168.1.1/24` | Direct ISP path; lowest gaming ping & full speed |
+| **Direct 5 GHz Wi-Fi** | `phy1-ap0` (`radio1`) | `<HOME_5G_SSID>` · `HE40` (or `HE80`) | Primary high-speed gaming & daily Wi-Fi |
+| **Direct 2.4 GHz Wi-Fi** | `phy0-ap0` (`radio0`) | `<HOME_2G_SSID>` · Ch `1` / `6` / `11` (`HE20`) | Long-range through-wall & IoT coverage |
+| **Optional VPN LAN** | `vpnlan` (`br-vpn`, `bridge_empty='1'`) | `192.168.20.1/24`, DHCP DNS `<VPN_DNS_IP>` | Isolated VPN clients only; routed via `<WG_IFACE>` |
+| **Optional VPN Wi-Fi** | `phy1-ap1` (`radio1`) | `<VPN_5G_SSID>` · 5 GHz only | 5 GHz only (`2.4 GHz` VPN disabled to save airtime) |
+| **Optional WireGuard** | `<WG_IFACE>` (`vpn_wan` zone) | MTU `1420`, MSS `1340`, `route_allowed_ips='0'` | Fail-closed kill switch + watchdog |
+
+---
+
+## 2. Pre-Flight Checklist & Second-Hand Hardware Health Audit
+
+### Step 0A — Gather Your Old Router's Settings (Before Unplugging It)
+
+Log into your existing router's admin page and write down these exact values:
+
+| Setting to Copy | Placeholder Used in This Guide | Where to Find It on Old Router |
+| :--- | :--- | :--- |
+| **WAN MAC Address** | `<OLD_WAN_MAC>` *(colon format `aa:bb:cc:dd:ee:ff`)* | Status / Internet Status *(copy **WAN MAC**, not LAN MAC)* |
+| **WAN Connection Type** | `static` *(or `dhcp` / `pppoe`)* | Internet / WAN Settings |
+| **Static IP & Netmask** | `<ISP_STATIC_IP>` / `<ISP_NETMASK>` | Internet / WAN Settings *(only if Static IP)* |
+| **Default Gateway** | `<ISP_GATEWAY>` | Internet / WAN Settings *(only if Static IP)* |
+| **Primary / Secondary DNS** | `<PRIMARY_DNS>`, `<SECONDARY_DNS>` | Internet / WAN Settings *(e.g. ISP DNS + `8.8.4.4`)* |
+| **Old Router LAN IP** | e.g. `192.168.0.1` | LAN Settings *(ensure it differs from OpenWrt's `192.168.1.1`)* |
+
+> **Tip:** Make sure no PC on your LAN is spoofing `<OLD_WAN_MAC>` on its Ethernet adapter (in Windows **Device Manager → Network adapters → Properties → Advanced → Network Address**, keep it set to **Not Present**).
+
+### Step 0B — Understand Second-Hand Hardware Wear & Telemetry Limits
+
+If you bought a used `JIDU 6401` (`JIDU6J01`), OpenWrt telemetry can verify internal wear objectively after flashing:
+
+- **What Telemetry Measures:** SPI-NAND vendor/size, bad physical erase blocks (`bad_peb_count`), per-block erase counts (`max_ec` / `mean_ec`), ECC failures vs. corrected bitflips across MTD partitions, intact `Factory` RF EEPROM calibration, Wi-Fi `SER` firmware crash registers, SoC/RF thermals (`hwmon`), and Ethernet PHY CRC/FCS/align errors.
+- **What Telemetry Cannot Measure:** Neither U-Boot nor OpenWrt stores a factory manufacture date or lifetime power-on hours, and software cannot inspect physical electrolytic capacitors or the external **12V DC power adapter** (often the first part to age on used units).
+
+### Step 0C — Read-Only Hardware Health Audit (Post-Flash SSH)
+
+Once OpenWrt is running and SSH is enabled, paste this read-only audit into `ssh root@192.168.1.1`:
+
+```sh
+echo "=== SYSTEM & MEMORY ==="
+uptime; free -m; df -h /overlay
+echo "=== THERMALS ==="
+for h in /sys/class/hwmon/hwmon*; do
+  echo "$(cat $h/name 2>/dev/null): $(cat $h/temp1_input 2>/dev/null) (crit=$(cat $h/temp1_crit 2>/dev/null))"
+done
+echo "=== NAND & UBI WEAR ==="
+dmesg | grep -iE "spi-nand|ubi0: good PEBs|ubi0: max/mean"
+for m in /sys/class/mtd/mtd[0-9]; do
+  echo "$(basename $m) ($(cat $m/name)): bad=$(cat $m/bad_blocks) ecc_fail=$(cat $m/ecc_failures) corr_bits=$(cat $m/corrected_bits)"
+done
+echo "=== WIFI EEPROM & CRASH REGISTERS ==="
+for p in phy0 phy1; do
+  echo "--- $p ---"
+  cat /sys/kernel/debug/ieee80211/$p/mt76/sys_recovery 2>/dev/null | grep "SER_"
+done
+iwinfo | grep -E "ESSID|Tx-Power|Noise|offset"
+echo "=== ETHERNET PHY & CRC ERRORS ==="
+for i in eth0 wan; do
+  echo "--- $i ---"
+  ethtool "$i" 2>/dev/null | grep -E "Speed:|Duplex:|Link detected:"
+  ethtool -S "$i" 2>/dev/null | grep -iE "crc|align|jabber|rx_fcs|rx_overflow|tx_drop|rx_drop"
+done
+```
+
+Evaluate the results against this rubric:
+
+| Hardware Metric | Healthy (Pass) | Caution (Watch) | Degraded (Avoid / Replace) |
+| :--- | :--- | :--- | :--- |
+| **`ubi0 bad_peb_count`** | `0` bad blocks | `1`–`5` static factory marks | Increasing over time (`> 10`) |
+| **`ubi0 max_ec` / `mean_ec`** | `< 500` erases | `500`–`3,000` erases | `> 10,000` erases |
+| **`mtd* ecc_failures`** | `0` on all partitions | `0` (rising `corrected_bits`) | Any `ecc_failures > 0` |
+| **`cpu_thermal` (Idle / Load)** | `35`–`55 °C` / `< 75 °C` | `55`–`70 °C` idle | `> 85 °C` sustained |
+| **`mt7915_phy0/1` RF Temps** | `45`–`70 °C` (`< 75 °C`) | `75`–`90 °C` | `> 95 °C` (`110 °C` crit) |
+| **Wi-Fi `SER` & `eeprom`** | All `0x00000000` + `none` offset | Isolated single recovery | Non-zero / missing caldata |
+| **Ethernet `ethtool -S`** | `0` CRC / FCS / Align errors | Rare single drop on unplug | Climbing CRC / FCS / Jabber |
+
+---
+
+## 3. Core Setup Runbook (Flash to Fully Optimized Router)
+
+Execute Stages 1 through 5 in order. **Stage 6 (SQM CAKE)** is optional and intended primarily for `150 Mbps+` plans when multiple devices saturate the line simultaneously.
+
+### Stage 1 — Flash OpenWrt onto `JIDU 6401` (`JIDU6J01`) via WSL
+
+> **Hardware Warning:** Use images specifically built for the **MediaTek `MT7986` JioRouter AX6000 (`JIDU 6401` / `JIDU6J01`)** only. **Do NOT** flash `JIDU6J01` images onto `JIDU6J11` or Qualcomm-based hardware, and never disconnect Ethernet or power mid-flash.
+
+1. **Install WSL (if not installed):** Open PowerShell as Administrator, run `wsl --install`, reboot if prompted, and open **Ubuntu**.
+2. **Install Python & SSH dependencies inside Ubuntu/WSL:**
+   ```sh
+   sudo apt update
+   sudo apt install -y python3 python3-requests openssh-client sshpass
+   python3 --version
+   ```
+3. **Prepare Flashing Files:** Place your `JIDU6J01` flasher package (`flasher.py`, `maxshell.py`, `openwrt-mediatek-filogic-jiorouter_ax6000-jidu6j01-initramfs-factory.ubi`, `openwrt-mediatek-filogic-jiorouter_ax6000-jidu6j01-initramfs-kernel.bin`, `openwrt-mediatek-filogic-jiorouter_ax6000-jidu6j01-squashfs-sysupgrade.bin`) together in one directory.
+4. **Connect Hardware:** Plug an Ethernet cable directly from your PC to a **LAN** port on the powered-on `JIDU 6401` (keep the ONT/modem unplugged from the **WAN** port).
+5. **Run the Flasher:** Inside that folder, open WSL (`wsl` in PowerShell) and run:
+   ```sh
+   python3 flasher.py
+   ```
+6. **Wait 4–5 Minutes:** The script unlocks stock SSH, uploads and boots the temporary `initramfs` image, flashes permanent `squashfs-sysupgrade.bin`, and reboots. An informational disconnect/error at the very end during the final reboot is normal.
+
+**Verify:** Open `http://192.168.1.1` in your browser; the OpenWrt LuCI interface should load.
+
+---
+
+### Stage 2 — Secure LuCI/SSH & Verify LAN Subnet Separation
+
+1. Open `https://192.168.1.1` (accept the self-signed certificate), log in as `root` (empty password initially), and go to **System → Administration**.
+2. Enter a strong `root` password twice and click **Save & Apply** (this secures LuCI and enables Dropbear SSH on port `22`).
+3. **LAN Collision Check:**
+   - If your upstream ONT is bridged or uses Static IP (and your old router was `192.168.0.1/24`), keep OpenWrt's default **`192.168.1.1/24`**.
+   - Only if your upstream ISP box itself acts as a router at `192.168.1.1`, move OpenWrt's LAN to another private subnet (e.g. `192.168.31.1/24`):
+     ```sh
+     uci set network.lan.ipaddr='192.168.31.1'
+     uci commit network && /etc/init.d/network restart
+     ```
+
+**Verify:** Connect via `ssh root@192.168.1.1` using your new password.
+
+---
+
+### Stage 3 — Clone Old Router WAN MAC & Configure Static ISP WAN (or DHCP)
+
+Cloning `<OLD_WAN_MAC>` makes your ISP's ONU/OLT recognize the new OpenWrt router as your previous router immediately. Setting `peerdns='0'` with explicit resolvers lets `dnsmasq` serve cached lookups locally.
+
+First **unplug the ONT cable from your old router and power the old router off**, then run via SSH (`ssh root@192.168.1.1`):
+
+```sh
+# 1. Dynamically detect which @device index is 'wan' (typically 5 on JIDU6J01)
+WAN_IDX=$(uci show network | awk -F'[][]' '/\.name=.wan./ {print $2; exit}')
+echo "Detected wan device index: $WAN_IDX"
+
+# 2. Clone old router WAN MAC & configure Static IP WAN
+#    (If your ISP uses DHCP, set proto='dhcp' and omit ipaddr/netmask/gateway)
+uci set network.@device[$WAN_IDX].macaddr='<OLD_WAN_MAC>'
+uci set network.wan.proto='static'
+uci set network.wan.ipaddr='<ISP_STATIC_IP>'
+uci set network.wan.netmask='<ISP_NETMASK>'
+uci set network.wan.gateway='<ISP_GATEWAY>'
+uci set network.wan.peerdns='0'
+uci -q delete network.wan.dns
+uci add_list network.wan.dns='<PRIMARY_DNS>'
+uci add_list network.wan.dns='<SECONDARY_DNS>'
+uci commit network
+/etc/init.d/network reload
+```
+
+Now plug the ONT Ethernet cable into the OpenWrt router's **WAN** port.
+
+**Verify:**
+
+```sh
+ethtool wan | grep -E "Speed:|Duplex:|Link detected:"
+ip -o link show wan
+ping -c 4 <ISP_GATEWAY>
+ping -c 4 1.1.1.1
+```
+
+Expected: `Speed: 1000Mb/s`, `Duplex: Full`, `Link detected: yes`, `<OLD_WAN_MAC>` on `wan`, and `0%` packet loss.
+
+---
+
+### Stage 4 — Wi-Fi Calibration: Country, Bandwidth, Channels & Stability
+
+- **2.4 GHz (`radio0`):** Use **`HE20` (`20 MHz`)** on the cleanest of Channels **`1`, `6`, or `11`** for maximum through-wall range without overlapping neighboring channels.
+- **5 GHz (`radio1`):** Use **`HE40`** (ideal for `100`–`350 Mbps` plans and stronger wall penetration) or **`HE80`** (for `500`–`1000 Mbps` plans).
+  - **Non-DFS channels** (`36–48` or `149–161`) come up immediately on reboot with zero radar wait.
+  - **DFS channels** (e.g. Channel `60` under regulatory codes like `PA`) often have cleaner airspace and lower interference, at the cost of a ~60-second DFS CAC radar scan on Wi-Fi restart. Check allowed channels via `iw reg get`.
+- **Keep Clients Connected:** Set `disassoc_low_ack='0'` and `uapsd='0'` on AP interfaces to prevent aggressive idle drops and power-save jitter.
+
+```sh
+uci set wireless.radio0.country='<COUNTRY_CODE>'   # e.g., PA, IN, US (check legal regulatory domain)
+uci set wireless.radio0.channel='1'                # Cleanest of 1, 6, or 11
+uci set wireless.radio0.htmode='HE20'
+uci set wireless.default_radio0.ssid='<HOME_2G_SSID>'
+uci set wireless.default_radio0.encryption='psk2'
+uci set wireless.default_radio0.key='<WIFI_PASSWORD>'
+
+uci set wireless.radio1.country='<COUNTRY_CODE>'
+uci set wireless.radio1.channel='36'               # 36/149 for instant boot, or clean DFS channel (e.g. 60)
+uci set wireless.radio1.htmode='HE40'
+uci -q delete wireless.radio1.txpower
+uci set wireless.default_radio1.ssid='<HOME_5G_SSID>'
+uci set wireless.default_radio1.encryption='psk2'
+uci set wireless.default_radio1.key='<WIFI_PASSWORD>'
+
+for iface in $(uci show wireless | awk -F'[.=]' '$3 == "wifi-iface" {print $2}'); do
+  if [ "$(uci -q get wireless.$iface.mode)" = "ap" ]; then
+    uci set wireless.$iface.disassoc_low_ack='0'
+    uci set wireless.$iface.uapsd='0'
+  fi
+done
+uci commit wireless
+wifi reload
+```
+
+**Verify:** Run `iwinfo` (wait ~60s first if using a DFS channel) and confirm both `phy0-ap0` and `phy1-ap0` are active at expected channel width and TX power.
+
+---
+
+### Stage 5 — All-Core Packet Steering & Persistent AQL Airtime Limits
+
+Enabling `packet_steering='2'` spreads receive packet processing (`rps_cpus=f`) across all 4 `MT7986` cores, and capping `aql_txq_limit` to **`2500 2500` µs** keeps Wi-Fi driver transmit queues shallow under load across reboots, hotplug reloads, and sysupgrades:
+
+```sh
+uci set network.globals.packet_steering='2'
+uci commit network
+[ -x /etc/init.d/packet_steering ] && /etc/init.d/packet_steering restart
+INTERFACE=eth0 ACTION=add /sbin/hotplug-call net
+
+for phy in phy0 phy1; do
+  for ac in 0 1 2 3; do
+    echo "$ac 2500 2500" > "/sys/kernel/debug/ieee80211/$phy/aql_txq_limit" 2>/dev/null
+  done
+done
+
+sed -i '/aql_txq_limit/d' /etc/rc.local
+sed -i '/exit 0/i sleep 5 && for phy in phy0 phy1; do for ac in 0 1 2 3; do echo $ac 2500 2500 > /sys/kernel/debug/ieee80211/$phy/aql_txq_limit 2>/dev/null; done; done' /etc/rc.local
+
+cat << 'EOF' > /etc/hotplug.d/net/99-aql-limit
+case "$INTERFACE" in
+  phy0-*|phy1-*) [ "$ACTION" = "add" ] && {
+    for phy in phy0 phy1; do
+      for ac in 0 1 2 3; do
+        echo "$ac 2500 2500" > "/sys/kernel/debug/ieee80211/$phy/aql_txq_limit" 2>/dev/null
+      done
+    done
+  } ;;
+esac
+EOF
+chmod +x /etc/hotplug.d/net/99-aql-limit
+grep -q "/etc/hotplug.d/net/99-aql-limit" /etc/sysupgrade.conf || echo "/etc/hotplug.d/net/99-aql-limit" >> /etc/sysupgrade.conf
+```
+
+**Verify:** Run `grep . /sys/class/net/*/queues/rx-0/rps_cpus` (confirm `:f` on `eth0`, `phy0-ap0`, `phy1-ap0`) and `cat /sys/kernel/debug/ieee80211/phy*/aql_txq_limit` (confirm `2500 2500`).
+
+---
+
+### Stage 6 (Optional — 150 Mbps+ Plans Only) — SQM (`CAKE` on `wan` with `ingress`)
+
+**When to keep SQM disabled vs. enabled:**
+
+- **Keep SQM disabled (`enabled='0'`)** if your plan is below `150 Mbps`, if you prefer full raw headline throughput, or if Stage 5 (`AQL 2500/2500` + `packet_steering='2'` + `fq_codel`) already keeps your loaded latency Grade `A`–`B`.
+- **Enable CAKE SQM** on `150 Mbps+` plans when multiple devices stream/download simultaneously while someone games or uses voice calls and you see download bufferbloat Grade `C`–`F` in **[NetPulse 6J01](https://biraj2004.github.io/JIDU-6J01-OpenWrt-Config/)**.
+
+> **Why CAKE shaped throughput reads ~4.6% lower:** `CAKE` (`overhead 18`) shapes Layer-2 Ethernet frames *including* packet headers, so TCP payload speed equals roughly `shaped_kbps × 0.954`. Start around `85%`–`92%` of your measured line speed (for example, `137000` / `137000` kbps or `128000` / `136000` kbps on a `150 Mbps` symmetric fiber plan). Note that SQM requires `flow_offloading='0'`.
+
+```sh
+# Install SQM packages if not already present (OpenWrt 25.12 apk)
+apk update && apk add sqm-scripts kmod-sched-cake
+
+uci set sqm.eth1.enabled='1'
+uci set sqm.eth1.interface='wan'
+uci set sqm.eth1.download='<MEASURED_DL_KBPS_85_TO_92PCT>'
+uci set sqm.eth1.upload='<MEASURED_UL_KBPS_85_TO_92PCT>'
+uci set sqm.eth1.qdisc='cake'
+uci set sqm.eth1.script='layer_cake.qos'
+uci set sqm.eth1.qdisc_advanced='1'
+uci set sqm.eth1.squash_dscp='1'
+uci set sqm.eth1.squash_ingress='1'
+uci set sqm.eth1.ingress_ecn='ECN'
+uci set sqm.eth1.egress_ecn='ECN'
+uci set sqm.eth1.qdisc_really_really_advanced='1'
+uci set sqm.eth1.iqdisc_opts='nat dual-dsthost ingress'
+uci set sqm.eth1.eqdisc_opts='nat dual-srchost'
+uci set sqm.eth1.linklayer='ethernet'
+uci set sqm.eth1.overhead='18'
+uci commit sqm
+/etc/init.d/sqm enable
+/etc/init.d/sqm restart
+```
+
+**Verify & Disable Anytime:**
+
+```sh
+tc -s qdisc show dev wan | head -n 4
+tc -s qdisc show dev ifb4wan | head -n 4
+
+# Disable SQM anytime without affecting anything else:
+# uci set sqm.eth1.enabled='0'; uci commit sqm; /etc/init.d/sqm stop
+```
+
+---
+
+## 4. Network & Bufferbloat Benchmarking (`NetPulse 6J01`)
+
+Verify your router under idle, download saturation, upload saturation, and DNS queries using **[NetPulse 6J01](https://biraj2004.github.io/JIDU-6J01-OpenWrt-Config/)** (or [Waveform Bufferbloat Test](https://www.waveform.com/tools/bufferbloat)):
+
+| Bufferbloat Grade | Added Latency Under Load (`+Δ ms`) | Real-World Experience |
+| :--- | :--- | :--- |
+| **`A+`** | `< +5 ms` | Imperceptible added latency under load |
+| **`A`** | `+5 ms` to `< +15 ms` | Excellent for competitive gaming & video calls |
+| **`B`** | `+15 ms` to `< +30 ms` | Good; minor delay under full saturation |
+| **`C`** | `+30 ms` to `< +60 ms` | Moderate bloat; voice/FPS may jitter during heavy downloads |
+| **`D`** | `+60 ms` to `< +200 ms` | High bloat; noticeable lag under load |
+| **`F`** | `>= +200 ms` | Severe bloat; enable SQM (`CAKE`) |
+
+*(Note: When running NetPulse 6J01 from an `https://` origin such as GitHub Pages, browser mixed-content rules block plain `http://192.168.1.1` LAN hop probes; run NetPulse 6J01 locally over `http://` via `npm run preview` inside `web/` to test the local LAN/Wi-Fi hop directly.)*
+
+---
+
+## 5. Optional (Paid VPN Accounts Only) — Isolated Split-Tunnel WireGuard + Kill Switch
+
+Skip this entire section if you only need direct ISP routing. Follow Stages 5A–5D to add a **dedicated VPN Wi-Fi SSID (`192.168.20.1/24`)** with a fail-closed kill switch while keeping your main Wi-Fi (`192.168.1.1/24`) direct and low-ping.
+
+### 5A. Install WireGuard & Policy-Based Routing (`pbr`)
+
+Replacing `ip-tiny` with `ip-full` enables `pbr` custom routing tables, and restarting `network` registers the WireGuard protocol handler in `netifd`:
+
+```sh
+apk update
+apk add '!ip-tiny' ip-full jq curl wireguard-tools luci-proto-wireguard coreutils-stty coreutils-nl pbr luci-app-pbr
+/etc/init.d/network restart
+```
+
+Provision your WireGuard interface (`<WG_IFACE>`, e.g. `wg0` or `wg_pia`) with **`route_allowed_ips='0'`** so the VPN does not hijack your main LAN's default route. *(If using a provider watchdog script such as `pia_wg.sh`, create `/etc/crontabs/root` via `touch /etc/crontabs/root`, enable `cron`, set `route_allowed_ips='0'`, and restart the tunnel.)*
+
+### 5B. Create Isolated `vpnlan` Subnet (`192.168.20.1/24`) & VPN DNS
+
+```sh
+DEV_IDX=$(uci show network | awk -F'[][]' '/\.name=.br-vpn./ {print $2; exit}')
+if [ -z "$DEV_IDX" ]; then uci add network device; DEV_IDX="-1"; fi
+uci set network.@device[$DEV_IDX].type='bridge'
+uci set network.@device[$DEV_IDX].name='br-vpn'
+uci set network.@device[$DEV_IDX].bridge_empty='1'
+
+uci set network.vpnlan=interface
+uci set network.vpnlan.proto='static'
+uci set network.vpnlan.device='br-vpn'
+uci set network.vpnlan.ipaddr='192.168.20.1'
+uci set network.vpnlan.netmask='255.255.255.0'
+uci commit network && /etc/init.d/network reload && ifup vpnlan
+
+uci set dhcp.vpnlan=dhcp
+uci set dhcp.vpnlan.interface='vpnlan'
+uci set dhcp.vpnlan.start='100'
+uci set dhcp.vpnlan.limit='150'
+uci set dhcp.vpnlan.leasetime='12h'
+uci -q delete dhcp.vpnlan.dhcp_option
+uci add_list dhcp.vpnlan.dhcp_option='6,<VPN_DNS_IP>'
+uci commit dhcp && /etc/init.d/dnsmasq restart
+```
+
+### 5C. Fail-Closed Kill Switch, 1340-Byte MSS Clamp & `pbr`
+
+`flow_offloading` must stay `0` so `fw4` packet marks and MSS clamping are never bypassed. `vpnlan` forwards **only** to `vpn_wan` (never `wan`):
+
+```sh
+uci set firewall.@defaults[0].flow_offloading='0'
+uci set firewall.@defaults[0].flow_offloading_hw='0'
+
+uci add firewall zone
+uci set firewall.@zone[-1].name='vpn_wan'
+uci set firewall.@zone[-1].input='REJECT'
+uci set firewall.@zone[-1].output='ACCEPT'
+uci set firewall.@zone[-1].forward='REJECT'
+uci set firewall.@zone[-1].masq='1'
+uci set firewall.@zone[-1].mtu_fix='1'
+uci add_list firewall.@zone[-1].network='<WG_IFACE>'
+
+uci add firewall zone
+uci set firewall.@zone[-1].name='vpnlan'
+uci set firewall.@zone[-1].input='ACCEPT'
+uci set firewall.@zone[-1].output='ACCEPT'
+uci set firewall.@zone[-1].forward='REJECT'
+uci set firewall.@zone[-1].mtu_fix='1'
+uci add_list firewall.@zone[-1].network='vpnlan'
+
+uci add firewall forwarding
+uci set firewall.@forwarding[-1].src='vpnlan'
+uci set firewall.@forwarding[-1].dest='vpn_wan'
+uci commit firewall
+
+cat << 'EOF' > /etc/nftables.d/99-wg-mss.nft
+chain wg_mss_clamp {
+    type filter hook forward priority mangle; policy accept;
+    oifname "<WG_IFACE>" tcp flags syn tcp option maxseg size set 1340
+    iifname "<WG_IFACE>" tcp flags syn tcp option maxseg size set 1340
+}
+EOF
+fw4 reload
+
+uci set pbr.config.enabled='1'
+uci set pbr.config.ipv6_enabled='0'
+uci set pbr.config.strict_enforcement='1'
+uci set pbr.config.uplink_interface='wan'
+uci -q del_list pbr.config.ignored_interface='wan'
+uci add_list pbr.config.ignored_interface='wan6'
+uci add pbr policy
+uci set pbr.@policy[-1].name='VPN_LAN_POLICY'
+uci set pbr.@policy[-1].src_addr='192.168.20.0/24'
+uci set pbr.@policy[-1].interface='<WG_IFACE>'
+uci commit pbr && /etc/init.d/pbr enable && /etc/init.d/pbr restart
+```
+
+### 5D. Dedicated 5 GHz VPN Wi-Fi SSID
+
+Keeping the VPN SSID on 5 GHz only avoids extra beacon overhead on crowded 2.4 GHz while delivering higher WireGuard throughput:
+
+```sh
+uci add wireless wifi-iface
+uci set wireless.@wifi-iface[-1].device='radio1'
+uci set wireless.@wifi-iface[-1].network='vpnlan'
+uci set wireless.@wifi-iface[-1].mode='ap'
+uci set wireless.@wifi-iface[-1].ssid='<VPN_5G_SSID>'
+uci set wireless.@wifi-iface[-1].encryption='psk2'
+uci set wireless.@wifi-iface[-1].key='<VPN_WIFI_PASSWORD>'
+uci set wireless.@wifi-iface[-1].disassoc_low_ack='0'
+uci set wireless.@wifi-iface[-1].uapsd='0'
+uci commit wireless && wifi reload
+```
+
+---
+
+## 6. Quick Audit Commands, Backup & Instant Physical Rollback
+
+### One-Paste Health Audit (`ssh root@192.168.1.1`)
+
+```sh
+ethtool wan | grep -E "Speed:|Link detected:"
+ip -4 addr show | grep -E "wan|br-lan|br-vpn|<WG_IFACE>|inet "
+ip route show
+iwinfo | grep -E "ESSID|Channel|Tx-Power|Noise"
+grep . /sys/class/net/*/queues/rx-0/rps_cpus | grep ":f"
+cat /sys/kernel/debug/ieee80211/phy0/aql_txq_limit
+cat /sys/kernel/debug/ieee80211/phy1/aql_txq_limit
+uci show sqm
+tc -s qdisc show dev wan | head -n 4
+tc -s qdisc show dev ifb4wan | head -n 4
+wg show <WG_IFACE> 2>/dev/null | grep -E "interface:|endpoint:|latest handshake:|transfer:"
+nft list chain inet fw4 wg_mss_clamp 2>/dev/null
+/etc/init.d/pbr status 2>/dev/null | tail -n 15
+```
+
+### Backup & Rollback Rules
+
+- **Save a LuCI Backup Archive:** Once verified, go to **System → Backup / Flash Firmware → Generate archive** in LuCI and store the `.tar.gz` safely offline so you can restore all configs and hotplug scripts in one step.
+- **Avoid Duplicate MACs on LAN:** Never assign `<OLD_WAN_MAC>` to a PC/laptop NIC inside your LAN (`Network Address = Not Present` in Windows).
+- **Instant Physical Rollback:** Because you cloned `<OLD_WAN_MAC>` without modifying your old router, simply unplug the OpenWrt router from the ONU (and power it off), then plug the ONU cable back into your old router's WAN port. Never connect both routers to the ONU simultaneously.

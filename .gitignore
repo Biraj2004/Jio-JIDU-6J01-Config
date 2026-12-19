@@ -1,0 +1,38 @@
+# Personal router screenshots, ISP info, and flashing binaries (never commit)
+Open-WRT-Setup/
+Tp-Link-Setup/
+Flash 6j01/
+Flash 6J01 - Files/
+
+# Personal setup logs containing ISP IPs, MACs, SSIDs, or doc IDs
+JIDU-6J01-OpenWrt-Config-Log.md
+
+# Router backups, firmware images, keys, certificates, and VPN configs
+*.ubi
+*.bin
+*.tar
+*.tar.gz
+backup-*
+*.ovpn
+*.conf
+*.key
+*.pem
+*.crt
+pia_wg*
+.env
+.env.*
+
+# Personal screenshots outside static web assets
+*.jpg
+*.jpeg
+*.png
+!docs/**/*.png
+!docs/**/*.jpg
+
+# Dependencies, logs, and OS artifacts
+node_modules/
+web/node_modules/
+*.tsbuildinfo
+*.log
+.DS_Store
+Thumbs.db
