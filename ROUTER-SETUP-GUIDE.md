@@ -495,7 +495,7 @@ sh /tmp/carbon-edge-install.sh --files
 rm -rf /tmp/luci-modulecache /tmp/luci-indexcache* /tmp/carbon-edge-install.sh
 ```
 
-> **Tip:** Open `https://192.168.1.1/cgi-bin/luci/` (HTTPS) so Brave/Chrome offers its Save Password dialog and autofill cleanly, and toggle the top-bar **Privacy** button before taking any screenshot.
+> **Tip:** Open `https://192.168.1.1/cgi-bin/luci/` (HTTPS) so Brave/Chrome offers its Save Password dialog and autofill cleanly, toggle the top-bar **OLED** pill anytime between **OLED Black** (router default) and shipping **Carbon** Light/Dark/Auto, and enable **Privacy** before taking any screenshot.
 
 **Switch Themes, Coexist, or Roll Back Instantly:**
 
