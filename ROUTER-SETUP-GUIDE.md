@@ -483,7 +483,7 @@ uci get luci.main.mediaurlbase
 
 ## 7. Final Step (After VPN Setup) — Modern LuCI UI Overhaul (`Carbon Edge`)
 
-Install **[Carbon Edge](https://github.com/Biraj2004/luci-theme-carbon-edge)** (forked with full credit from **[mrjoechen/luci-theme-carbon](https://github.com/mrjoechen/luci-theme-carbon)**) after core routing and optional WireGuard setup are verified. It runs inside an isolated theme namespace (`/luci-static/carbon-edge`, `/etc/config/carbon_edge`, `CarbonEdge`) with zero background daemons, preserves **100% of default LuCI pages and controls** (`Simple` / `Pro` mode switch + `Show detailed status`), and lets you switch cleanly between `Bootstrap`, official `Carbon`, and `Carbon Edge` anytime without re-flashing.
+Install **[Carbon Edge](https://github.com/Biraj2004/luci-theme-carbon-edge)** (forked with full credit from **[mrjoechen/luci-theme-carbon](https://github.com/mrjoechen/luci-theme-carbon)**) after core routing and optional WireGuard setup are verified. It runs inside an isolated theme namespace (`/luci-static/carbon-edge`, `/etc/config/carbon_edge`, `CarbonEdge`) with zero background daemons, preserves **100% of default LuCI pages and controls** (`Simple` / `Pro` mode switch + `Show detailed status` unexpanded by default), hides **Carbon Edge Settings** in **Pro → System** by default, and lets you switch cleanly between `Bootstrap`, official `Carbon`, and `Carbon Edge` anytime without re-flashing. Heavily tested live on **`JioRouter AX6000 JIDU6J01`** (`OpenWrt 25.12-SNAPSHOT`); other OpenWrt targets use this theme as-is under Apache-2.0 with no liability warranty.
 
 ```sh
 # 1. Back up your working OpenWrt configuration first
