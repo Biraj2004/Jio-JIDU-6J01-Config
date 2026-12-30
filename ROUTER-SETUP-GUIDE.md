@@ -509,6 +509,6 @@ uci set luci.main.mediaurlbase='/luci-static/carbon-edge' && uci commit luci
 
 # Full uninstall (removes Carbon Edge only and restores Bootstrap):
 curl -fsSL https://github.com/Biraj2004/luci-theme-carbon-edge/releases/latest/download/carbon-edge-install.sh -o /tmp/carbon-edge-install.sh
-sh /tmp/carbon-edge-install.sh --uninstall
+sh /tmp/carbon-edge-install.sh uninstall
 rm -f /tmp/carbon-edge-install.sh
 ```
