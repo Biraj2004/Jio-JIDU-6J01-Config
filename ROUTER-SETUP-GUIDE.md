@@ -255,7 +255,7 @@ for phy in phy0 phy1; do
 done
 
 sed -i '/aql_txq_limit/d' /etc/rc.local
-sed -i '/exit 0/i sleep 5 && for phy in phy0 phy1; do for ac in 0 1 2 3; do echo $ac 2500 2500 > /sys/kernel/debug/ieee80211/$phy/aql_txq_limit 2>/dev/null; done; done' /etc/rc.local
+sed -i '/exit 0/i ( sleep 5; for phy in phy0 phy1; do for ac in 0 1 2 3; do echo $ac 2500 2500 > /sys/kernel/debug/ieee80211/$phy/aql_txq_limit 2>/dev/null; done; done ) &' /etc/rc.local
 
 cat << 'EOF' > /etc/hotplug.d/net/99-aql-limit
 case "$INTERFACE" in
@@ -335,6 +335,8 @@ Verify your router under idle, download saturation, upload saturation, and DNS q
 | **`D`** | `+60 ms` to `< +200 ms` | High bloat; noticeable lag under load |
 | **`F`** | `>= +200 ms` | Severe bloat; enable SQM (`CAKE`) |
 
+*(Note: NetPulse 6J01 / Waveform use the `A+`–`F` scale shown above. When comparing against benchmarks written on a compressed `A`–`E` summary scale, `< +30 ms` maps to `A+`/`A`/`B` and `>= +200 ms` maps to `D`/`F` depending on packet loss.)*
+
 *(Note: When running NetPulse 6J01 from an `https://` origin such as GitHub Pages, browser mixed-content rules block plain `http://192.168.1.1` LAN hop probes; run NetPulse 6J01 locally over `http://` via `npm run preview` inside `web/` to test the local LAN/Wi-Fi hop directly.)*
 
 ---
@@ -353,7 +355,7 @@ apk add '!ip-tiny' ip-full jq curl wireguard-tools luci-proto-wireguard coreutil
 /etc/init.d/network restart
 ```
 
-Provision your WireGuard interface (`<WG_IFACE>`, e.g. `wg0` or `wg_pia`) with **`route_allowed_ips='0'`** so the VPN does not hijack your main LAN's default route. *(If using a provider watchdog script such as `pia_wg.sh`, create `/etc/crontabs/root` via `touch /etc/crontabs/root`, enable `cron`, set `route_allowed_ips='0'`, and restart the tunnel.)*
+Provision your WireGuard interface (`<WG_IFACE>`, e.g. `wg0` or `wg_pia`) with **`route_allowed_ips='0'`** so the VPN does not hijack your main LAN's default route. *(If using a provider watchdog script such as `/opt/scripts/pia_wg.sh`, create `/etc/crontabs/root` via `touch /etc/crontabs/root`, persist `/opt/scripts/pia_wg.sh` in `/etc/sysupgrade.conf`, enable `cron`, set `route_allowed_ips='0'`, and restart the tunnel.)*
 
 ### 5B. Create Isolated `vpnlan` Subnet (`192.168.20.1/24`) & VPN DNS
 
@@ -454,7 +456,7 @@ uci commit wireless && wifi reload
 
 ## 6. Quick Audit Commands, Backup & Instant Physical Rollback
 
-### One-Paste Health Audit (`ssh root@192.168.1.1`)
+### Quick Audit & Rollback Summary
 
 ```sh
 ethtool wan | grep -E "Speed:|Link detected:"
@@ -470,10 +472,43 @@ tc -s qdisc show dev ifb4wan | head -n 4
 wg show <WG_IFACE> 2>/dev/null | grep -E "interface:|endpoint:|latest handshake:|transfer:"
 nft list chain inet fw4 wg_mss_clamp 2>/dev/null
 /etc/init.d/pbr status 2>/dev/null | tail -n 15
+uci get luci.main.mediaurlbase
 ```
-
-### Backup & Rollback Rules
 
 - **Save a LuCI Backup Archive:** Once verified, go to **System → Backup / Flash Firmware → Generate archive** in LuCI and store the `.tar.gz` safely offline so you can restore all configs and hotplug scripts in one step.
 - **Avoid Duplicate MACs on LAN:** Never assign `<OLD_WAN_MAC>` to a PC/laptop NIC inside your LAN (`Network Address = Not Present` in Windows).
 - **Instant Physical Rollback:** Because you cloned `<OLD_WAN_MAC>` without modifying your old router, simply unplug the OpenWrt router from the ONU (and power it off), then plug the ONU cable back into your old router's WAN port. Never connect both routers to the ONU simultaneously.
+
+---
+
+## 7. Final Step (After VPN Setup) — Modern LuCI UI Overhaul (`Carbon Edge`)
+
+Install **[Carbon Edge](https://github.com/Biraj2004/luci-theme-carbon-edge)** (forked with full credit from **[mrjoechen/luci-theme-carbon](https://github.com/mrjoechen/luci-theme-carbon)**) after core routing and optional WireGuard setup are verified. It runs inside an isolated theme namespace (`/luci-static/carbon-edge`, `/etc/config/carbon_edge`, `CarbonEdge`) with zero background daemons, preserves **100% of default LuCI pages and controls** (`Simple` / `Pro` mode switch + `Show detailed status`), and lets you switch cleanly between `Bootstrap`, official `Carbon`, and `Carbon Edge` anytime without re-flashing.
+
+```sh
+# 1. Back up your working OpenWrt configuration first
+sysupgrade -b /tmp/pre-carbon-edge-backup.tar.gz
+
+# 2. Download & install Carbon Edge (use --files on OpenWrt 25.x apk without custom feeds)
+curl -fsSL https://github.com/Biraj2004/luci-theme-carbon-edge/releases/latest/download/carbon-edge-install.sh -o /tmp/carbon-edge-install.sh
+sh /tmp/carbon-edge-install.sh --files
+rm -f /tmp/carbon-edge-install.sh
+```
+
+**Switch Themes, Coexist, or Roll Back Instantly:**
+
+```sh
+# Revert immediately to default OpenWrt Bootstrap anytime:
+uci set luci.main.mediaurlbase='/luci-static/bootstrap' && uci commit luci
+
+# Or switch to upstream Official Carbon (if installed in /luci-static/carbon):
+uci set luci.main.mediaurlbase='/luci-static/carbon' && uci commit luci
+
+# Switch back to Carbon Edge anytime:
+uci set luci.main.mediaurlbase='/luci-static/carbon-edge' && uci commit luci
+
+# Full uninstall (removes Carbon Edge only and restores Bootstrap):
+curl -fsSL https://github.com/Biraj2004/luci-theme-carbon-edge/releases/latest/download/carbon-edge-install.sh -o /tmp/carbon-edge-install.sh
+sh /tmp/carbon-edge-install.sh --uninstall
+rm -f /tmp/carbon-edge-install.sh
+```

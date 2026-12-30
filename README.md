@@ -9,7 +9,8 @@ A generalized, privacy-safe **OpenWrt 25.12** router migration and optimization 
 ## Quick Links
 
 - **[Live Diagnostics Workbench — NetPulse 6J01](https://biraj2004.github.io/Jio-JIDU-6J01-Config/)** — Browser-based LAN/Wi-Fi hop, unloaded latency, download/upload loaded bufferbloat (`A+`–`F`), DNS-over-HTTPS, and SQM reference lab.
-- **[Step-by-Step OpenWrt Router Replacement & Optimization Guide](./ROUTER-SETUP-GUIDE.md)** — Complete runbook covering pre-flight checks, second-hand hardware health auditing (NAND wear, ECC, thermals, PHY CRC), WSL flashing, **WAN MAC cloning** (zero ISP re-binding), RF & AQL (`2500/2500 µs`) tuning, optional `150 Mbps+` **SQM (`CAKE`)**, optional isolated **WireGuard Split-Tunnel VPN** with fail-closed kill switch, and instant physical rollback.
+- **[Step-by-Step OpenWrt Router Replacement & Optimization Guide](./ROUTER-SETUP-GUIDE.md)** — Complete runbook covering pre-flight checks, second-hand hardware health auditing (NAND wear, ECC, thermals, PHY CRC), WSL flashing, **WAN MAC cloning** (zero ISP re-binding), RF & AQL (`2500/2500 µs`) tuning, optional `150 Mbps+` **SQM (`CAKE`)**, optional isolated **WireGuard Split-Tunnel VPN** with fail-closed kill switch, instant physical rollback, and final **`Carbon Edge` UI overhaul**.
+- **[Carbon Edge LuCI Theme](https://github.com/Biraj2004/luci-theme-carbon-edge)** *(based on [mrjoechen/luci-theme-carbon](https://github.com/mrjoechen/luci-theme-carbon))* — Isolated post-PIA UI theme with `Ctrl+K` fuzzy search, `OLED` / `Nord` palettes, Privacy Mask, read-only WireGuard card, Wi-Fi Walk Test, and instant `Bootstrap` / `Carbon` / `Carbon Edge` switching.
 - **[`docs/`](./docs)** — Static production build of **NetPulse 6J01** (served via GitHub Pages with zero Actions workflows).
 - **[`web/`](./web)** — Source code (`Vite + React 19 + TypeScript + Tailwind CSS v4 + Motion + Phosphor Icons`).
 
@@ -35,6 +36,7 @@ A generalized, privacy-safe **OpenWrt 25.12** router migration and optimization 
 3. **Zero-Ticket Cutover (`WAN MAC Cloning` + Non-Colliding LAN):** Keeps your previous router untouched on its own subnet so rolling back is a single cable swap.
 4. **Low-Latency Tuning:** `HE40` (5 GHz) / `HE20` (2.4 GHz), `disassoc_low_ack='0'`, `uapsd='0'`, all-core `packet_steering='2'`, and persistent `aql_txq_limit` (`2500/2500 µs`) via `/etc/rc.local` + hotplug + `/etc/sysupgrade.conf`.
 5. **Optional `150 Mbps+` SQM (`CAKE`) & Isolated WireGuard VPN:** Opt-in `layer_cake.qos` (`nat dual-dsthost ingress`) for multi-device fairness, plus an optional `192.168.20.1/24` VPN SSID with `flow_offloading='0'`, `1340`-byte TCP MSS clamp, `pbr` strict enforcement, and fail-closed `fw4` kill switch.
+6. **Final Post-PIA Step — `Carbon Edge` LuCI UI Overhaul:** Isolated `/luci-static/carbon-edge` theme install (`--files` on OpenWrt 25.x `apk`), keeping 100% of default LuCI (`Simple` / `Pro` + `Show detailed status`) with 1-command switching and clean rollback.
 
 ---
 
