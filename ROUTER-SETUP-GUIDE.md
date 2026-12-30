@@ -492,8 +492,10 @@ sysupgrade -b /tmp/pre-carbon-edge-backup.tar.gz
 # 2. Download & install Carbon Edge (use --files on OpenWrt 25.x apk without custom feeds)
 curl -fsSL https://github.com/Biraj2004/luci-theme-carbon-edge/releases/latest/download/carbon-edge-install.sh -o /tmp/carbon-edge-install.sh
 sh /tmp/carbon-edge-install.sh --files
-rm -f /tmp/carbon-edge-install.sh
+rm -rf /tmp/luci-modulecache /tmp/luci-indexcache* /tmp/carbon-edge-install.sh
 ```
+
+> **Tip:** Open `https://192.168.1.1/cgi-bin/luci/` (HTTPS) so Brave/Chrome offers its Save Password dialog and autofill cleanly, and toggle the top-bar **Privacy** button before taking any screenshot.
 
 **Switch Themes, Coexist, or Roll Back Instantly:**
 
