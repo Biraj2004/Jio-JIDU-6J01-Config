@@ -29,10 +29,11 @@ pia_wg*
 !docs/**/*.png
 !docs/**/*.jpg
 
-# Dependencies, logs, and OS artifacts
+# Dependencies, logs, local hardware audits, and OS artifacts
 node_modules/
 web/node_modules/
 *.tsbuildinfo
 *.log
+router*-hardware-*.txt
 .DS_Store
 Thumbs.db
