@@ -341,9 +341,11 @@ Verify your router under idle, download saturation, upload saturation, and DNS q
 
 ---
 
-## 5. Optional (Paid VPN Accounts Only) — Isolated Split-Tunnel WireGuard + Kill Switch
+## 5. Optional (Approved Devices & Paid VPN Accounts Only) — Isolated Split-Tunnel WireGuard + Kill Switch
 
-Skip this entire section if you only need direct ISP routing. Follow Stages 5A–5D to add a **dedicated VPN Wi-Fi SSID (`192.168.20.1/24`)** with a fail-closed kill switch while keeping your main Wi-Fi (`192.168.1.1/24`) direct and low-ping.
+> **100% Optional & Opt-In Only:** Because an active paid VPN subscription is required, VPN routing is **not configured by default** and is **never set as the router's primary WAN gateway**. Only devices that you explicitly approve (either by connecting to the separate VPN SSID `<VPN_5G_SSID>` or by matching an explicit Policy Routing `pbr` rule) ever traverse the tunnel; all normal home devices route directly over your ISP at full speed.
+
+Skip this entire section if you only need direct ISP routing. Follow Stages 5A–5D only if you want an isolated secondary VPN SSID (`192.168.20.1/24`) with a fail-closed kill switch.
 
 ### 5A. Install WireGuard & Policy-Based Routing (`pbr`)
 
