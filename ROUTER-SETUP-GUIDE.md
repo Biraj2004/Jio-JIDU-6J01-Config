@@ -46,7 +46,7 @@ Log into your existing router's admin page and write down these exact values:
 | **WAN Connection Type** | `static` *(or `dhcp` / `pppoe`)* | Internet / WAN Settings |
 | **Static IP & Netmask** | `<ISP_STATIC_IP>` / `<ISP_NETMASK>` | Internet / WAN Settings *(only if Static IP)* |
 | **Default Gateway** | `<ISP_GATEWAY>` | Internet / WAN Settings *(only if Static IP)* |
-| **Primary / Secondary DNS** | `<PRIMARY_DNS>`, `<SECONDARY_DNS>` | Internet / WAN Settings *(e.g. ISP DNS + `8.8.4.4`)* |
+| **Primary / Secondary / Tertiary DNS** | `1.1.1.1` *(Cloudflare)*, `8.8.4.4` *(Google)*, `<ISP_DNS>` *(optional)* | Use **Cloudflare (`1.1.1.1`)** as Priority 1, **Google (`8.8.4.4`)** as Priority 2, and your **ISP DNS** *(if available)* as Priority 3 (note your ISP DNS from your old router too) |
 | **Old Router LAN IP** | e.g. `192.168.0.1` | LAN Settings *(ensure it differs from OpenWrt's `192.168.1.1`)* |
 
 > **Tip:** Make sure no PC on your LAN is spoofing `<OLD_WAN_MAC>` on its Ethernet adapter (in Windows **Device Manager → Network adapters → Properties → Advanced → Network Address**, keep it set to **Not Present**).
@@ -203,8 +203,10 @@ uci set network.wan.netmask='<ISP_NETMASK>'
 uci set network.wan.gateway='<ISP_GATEWAY>'
 uci set network.wan.peerdns='0'
 uci -q delete network.wan.dns
-uci add_list network.wan.dns='<PRIMARY_DNS>'
-uci add_list network.wan.dns='<SECONDARY_DNS>'
+uci add_list network.wan.dns='1.1.1.1'        # Priority 1: Cloudflare DNS
+uci add_list network.wan.dns='8.8.4.4'        # Priority 2: Google Secondary DNS
+# Priority 3 (optional): add your ISP's custom DNS below if available
+# uci add_list network.wan.dns='<ISP_DNS>'
 uci commit network
 /etc/init.d/network reload
 ```
