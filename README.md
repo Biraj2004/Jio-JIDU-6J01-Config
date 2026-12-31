@@ -1,6 +1,6 @@
 # OpenWrt `JIDU 6401` (`JIDU6J01`) Router Setup Guide & NetPulse 6J01
 
-A generalized, privacy-safe **OpenWrt 25.12** router migration and optimization toolkit (tested on **JioRouter AX6000 `JIDU 6401` / `JIDU6J01`**, MediaTek Filogic 830 `MT7986A`) paired with **NetPulse 6J01**—a responsive, read-only browser diagnostics and bufferbloat benchmarking lab hosted directly from `/docs` via GitHub Pages.
+A generalized, privacy-safe **[OpenWrt 25.12.7](https://github.com/openwrt/openwrt/releases/tag/v25.12.7)** router migration and optimization toolkit (officially listed on the [OpenWrt Jio Table of Hardware](https://toh.openwrt.org/?view=normal&brand=jio) for **JioRouter AX6000 `JIDU 6401` / `JIDU6J01`**, MediaTek Filogic 830 `MT7986A`) paired with **NetPulse 6J01**—a responsive, read-only browser diagnostics and bufferbloat benchmarking lab hosted directly from `/docs` via GitHub Pages.
 
 > **Live Web App (NetPulse 6J01):** **[https://biraj2004.github.io/Jio-JIDU-6J01-Config/](https://biraj2004.github.io/Jio-JIDU-6J01-Config/)**
 
@@ -36,7 +36,8 @@ A generalized, privacy-safe **OpenWrt 25.12** router migration and optimization 
 3. **Zero-Ticket Cutover (`WAN MAC Cloning` + Non-Colliding LAN):** Keeps your previous router untouched on its own subnet so rolling back is a single cable swap.
 4. **Low-Latency Tuning:** `HE40` (5 GHz) / `HE20` (2.4 GHz), `disassoc_low_ack='0'`, `uapsd='0'`, all-core `packet_steering='2'`, and persistent `aql_txq_limit` (`2500/2500 µs`) via `/etc/rc.local` + hotplug + `/etc/sysupgrade.conf`.
 5. **Optional `150 Mbps+` SQM (`CAKE`) & Isolated WireGuard VPN:** Opt-in `layer_cake.qos` (`nat dual-dsthost ingress`) for multi-device fairness, plus an optional `192.168.20.1/24` VPN SSID with `flow_offloading='0'`, `1340`-byte TCP MSS clamp, `pbr` strict enforcement, and fail-closed `fw4` kill switch.
-6. **Final Post-PIA Step — `Carbon Edge` LuCI UI Overhaul:** Isolated `/luci-static/carbon-edge` theme install (`--files` on OpenWrt 25.x `apk`), keeping 100% of default LuCI (`Simple` / `Pro` + `Show detailed status`) with 1-command switching and clean rollback.
+6. **Final Post-PIA Step — `Carbon Edge` LuCI UI Overhaul:** Isolated `/luci-static/carbon-edge` theme install (`OpenWrt 25.12.7` verified across **`43 / 43`** LuCI routes), keeping 100% of default LuCI (`Simple` / `Pro` + `Show detailed status`) with 1-command switching and clean rollback.
+7. **Hassle-Free Future Upgrades (`System → Attended Sysupgrade` & `owut`):** Includes `/etc/sysupgrade.conf` protection (preserving `/opt/scripts`, custom AQL hotplug tuning, and `/etc/config/carbon_edge`) plus step-by-step instructions to upgrade cleanly to new official OpenWrt releases (`25.12.7+`).
 
 ---
 

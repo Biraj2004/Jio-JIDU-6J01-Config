@@ -483,7 +483,7 @@ uci get luci.main.mediaurlbase
 
 ## 7. Final Step (After VPN Setup) — Modern LuCI UI Overhaul (`Carbon Edge`)
 
-Install **[Carbon Edge](https://github.com/Biraj2004/luci-theme-carbon-edge)** (forked with full credit from **[mrjoechen/luci-theme-carbon](https://github.com/mrjoechen/luci-theme-carbon)**) after core routing and optional WireGuard setup are verified. It runs inside an isolated theme namespace (`/luci-static/carbon-edge`, `/etc/config/carbon_edge`, `CarbonEdge`) with zero background daemons, preserves **100% of default LuCI pages and controls** (`Simple` / `Pro` mode switch + `Show detailed status` unexpanded by default), hides **Carbon Edge Settings** in **Pro → System** by default, and lets you switch cleanly between `Bootstrap`, official `Carbon`, and `Carbon Edge` anytime without re-flashing. Heavily tested live on **`JioRouter AX6000 JIDU6J01`** (`OpenWrt 25.12-SNAPSHOT`); other OpenWrt targets use this theme as-is under Apache-2.0 with no liability warranty.
+Install **[Carbon Edge](https://github.com/Biraj2004/luci-theme-carbon-edge)** (forked with full credit from **[mrjoechen/luci-theme-carbon](https://github.com/mrjoechen/luci-theme-carbon)**) after core routing and optional WireGuard setup are verified. It runs inside an isolated theme namespace (`/luci-static/carbon-edge`, `/etc/config/carbon_edge`, `CarbonEdge`) with zero background daemons, preserves **100% of default LuCI pages and controls** (`Simple` / `Pro` mode switch + `Show detailed status` unexpanded by default), hides **Carbon Edge Settings** in **Pro → System** by default, and lets you switch cleanly between `Bootstrap`, official `Carbon`, and `Carbon Edge` anytime without re-flashing. Heavily tested live on **`JioRouter AX6000 JIDU6J01`** (**OpenWrt `25.12.7` `r33553-be3d18fc70`**, Kernel `6.12.122`, official [OpenWrt Jio Hardware Entry](https://toh.openwrt.org/?view=normal&brand=jio)); other OpenWrt targets use this theme as-is under Apache-2.0 with no liability warranty.
 
 ```sh
 # 1. Back up your working OpenWrt configuration first
@@ -514,3 +514,19 @@ curl -fsSL https://github.com/Biraj2004/luci-theme-carbon-edge/releases/latest/d
 sh /tmp/carbon-edge-install.sh uninstall
 rm -f /tmp/carbon-edge-install.sh
 ```
+
+---
+
+## 8. Future OpenWrt Firmware Upgrades Without Headache (`25.12.7+`)
+
+Once running official OpenWrt (`25.12.7+`), future point releases (`25.12.8`, etc.) preserve your WireGuard, PBR, Wi-Fi, SQM, `nlbwmon`, and Carbon Edge configs automatically if you keep custom paths registered:
+
+1. **Protect custom scripts once:** Ensure `/opt/scripts`, `/etc/hotplug.d/net/99-aql-limit`, and `/etc/config/carbon_edge` appear in `/etc/sysupgrade.conf` (verify with `sysupgrade -l | grep pia_wg`).
+2. **Back up before upgrading:** `sysupgrade -b /tmp/pre-upgrade-backup.tar.gz` (or **System → Backup / Flash Firmware → Generate archive**).
+3. **1-Click Custom Firmware Upgrade (recommended):** Install `luci-app-attendedsysupgrade` + `owut`. Open **System → Attended Sysupgrade** in LuCI (or run `owut upgrade` over SSH) — OpenWrt builds a custom firmware image containing all your installed packages (`wpad-openssl`, `dnsmasq-full`, `wireguard-tools`, `pbr`, `nlbwmon`, `sqm-scripts`, `luci-app-attendedsysupgrade`), verifies SHA-256, flashes cleanly, and keeps all settings intact.
+4. **Restore Carbon Edge UI files (only if installed via `--files`):** If Carbon Edge is not registered in `apk`, re-run:
+   ```sh
+   curl -fsSL https://github.com/Biraj2004/luci-theme-carbon-edge/releases/latest/download/carbon-edge-install.sh -o /tmp/carbon-edge-install.sh
+   sh /tmp/carbon-edge-install.sh --files
+   rm -rf /tmp/luci-modulecache /tmp/luci-indexcache* /tmp/carbon-edge-install.sh
+   ```
