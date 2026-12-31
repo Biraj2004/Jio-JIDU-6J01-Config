@@ -152,7 +152,7 @@ Unlike MediaTek `JIDU6J01` (which ships on stable OpenWrt `25.12.7`), the **Qual
    - `6111`, `6411`, `6611` → **`3.3 V` UART** (`115200 8N1`)
    - `6711`, `6811`, `6911` → **`1.8 V` UART ONLY** *(connecting a `3.3 V` adapter can permanently damage the SoC UART pins)*
 3. **Mandatory Partition Backup Before First `sysupgrade`:** Back up stock `0:ART` (MACs + RF calibration), `MFG`, `0:BDF`, plus `rootfs_1`, `rootfs`, `customfs`, and U-Boot `printenv`. The first OpenWrt `sysupgrade` rewrites U-Boot env (`mtdparts`, `bootcmd`, `bootargs`) and formats `ubi`.
-4. **Pre-Bundle LuCI via Firmware Selector (Strongly Recommended for Snapshot):** Snapshot builds exclude LuCI by default, and kernel `kmod-*` builds change daily (`vermagic`). Open **[OpenWrt Firmware Selector (`SNAPSHOT`)](https://firmware-selector.openwrt.org/?version=SNAPSHOT&target=qualcommbe%2Fipq95xx&id=jiorouter_ax6000-jidu6111)**, pick your **exact** `jidu6x11` SKU, click **Customize installed packages**, add **`luci luci-ssl owut luci-app-attendedsysupgrade`** (plus any `kmod-usb3`, `kmod-wireguard`, `wireguard-tools`, `pbr`, `sqm-scripts`, `nlbwmon` you plan to use), wait for the custom build, and download both `-initramfs-uImage.itb` and `-squashfs-sysupgrade.bin`.
+4. **Pre-Bundle LuCI & USB Tethering via Firmware Selector (Strongly Recommended for Snapshot):** Snapshot builds exclude LuCI by default, and kernel `kmod-*` builds change daily (`vermagic`). Open **[OpenWrt Firmware Selector (`SNAPSHOT`)](https://firmware-selector.openwrt.org/?version=SNAPSHOT&target=qualcommbe%2Fipq95xx&id=jiorouter_ax6000-jidu6111)**, pick your **exact** `jidu6x11` SKU, click **Customize installed packages**, add **`luci luci-ssl owut luci-app-attendedsysupgrade mbim-utils kmod-usb-net-cdc-mbim kmod-usb-net-rndis kmod-usb-net-ipheth usbmuxd`** (plus any `kmod-usb3`, `kmod-wireguard`, `wireguard-tools`, `pbr`, `sqm-scripts`, `nlbwmon` you plan to use), wait for the custom build, and download both `-initramfs-uImage.itb` and `-squashfs-sysupgrade.bin`.
 5. **TFTP Boot `initramfs` → Flash `sysupgrade` ([PR #26498](https://github.com/openwrt/openwrt/pull/26498)):**
    ```sh
    # At the U-Boot prompt (UART 115200 8N1; use 3.3V or 1.8V matching your SKU):
@@ -221,6 +221,39 @@ ping -c 4 1.1.1.1
 ```
 
 Expected: `Speed: 1000Mb/s`, `Duplex: Full`, `Link detected: yes`, `<OLD_WAN_MAC>` on `wan`, and `0%` packet loss.
+
+---
+
+### Stage 3B — USB Phone Tethering & Automatic Failover WAN (`tether` / `usb0`)
+
+Both `JIDU6J01` (`xhci-mtk` USB controller) and `JIDU6J11` (`USB 3.0`) support Android **RNDIS**, cellular **MBIM/NCM/ECM**, and iPhone **ipheth** USB tethering so your router, Wi-Fi clients, and Ethernet-connected PCs seamlessly use mobile data as an automatic backup whenever fiber `wan` is unplugged (`linkdown`):
+
+```sh
+# 1. Install USB tethering & MBIM packages (Android RNDIS, MBIM modems, iPhone USB, CDC Ether/NCM)
+apk update
+apk add mbim-utils kmod-usb-net-cdc-mbim kmod-usb-net-rndis kmod-usb-net-ipheth usbmuxd kmod-usb-net-cdc-ether kmod-usb-net-cdc-ncm usbutils
+
+# 2. Configure 'tether' interface on usb0 (metric 20 so primary fiber wan metric 0 stays preferred when connected)
+uci set network.tether=interface
+uci set network.tether.proto='dhcp'
+uci set network.tether.device='usb0'
+uci set network.tether.metric='20'
+uci commit network
+
+# 3. Attach 'tether' to the standard 'wan' firewall zone (NAT masquerade + firewall protection)
+WAN_ZONE=$(uci show firewall | awk -F'[][]' '/\.name=.wan./ {print $2; exit}')
+uci -q del_list firewall.@zone[$WAN_ZONE].network='tether'
+uci add_list firewall.@zone[$WAN_ZONE].network='tether'
+uci commit firewall
+
+# 4. Critical for static-IP fiber fallback: ignore linkdown wan default route while fiber cable is unplugged
+grep -q "ignore_routes_with_linkdown" /etc/sysctl.conf || printf "\nnet.ipv4.conf.all.ignore_routes_with_linkdown=1\nnet.ipv4.conf.default.ignore_routes_with_linkdown=1\n" >> /etc/sysctl.conf
+/etc/init.d/sysctl restart
+/etc/init.d/network reload
+/etc/init.d/firewall reload
+```
+
+> **Verify:** Plug your phone into the router's USB port, enable **USB Tethering**, and confirm `lsusb` shows your phone, `ip addr show dev usb0` receives a phone subnet IP, `ip route show` marks `wan` as `dead linkdown` (forwarding Ethernet & Wi-Fi clients over `usb0`), and `ping -c 3 1.1.1.1` succeeds. When fiber Ethernet is plugged back into `wan`, `wan` (`metric 0`) resumes automatically.
 
 ---
 
