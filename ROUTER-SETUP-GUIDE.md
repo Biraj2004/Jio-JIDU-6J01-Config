@@ -120,9 +120,9 @@ Evaluate the results against this rubric:
 
 Execute Stages 1 through 5 in order. **Stage 6 (SQM CAKE)** is optional and intended primarily for `150 Mbps+` plans when multiple devices saturate the line simultaneously.
 
-### Stage 1 — Flash OpenWrt onto `JIDU 6401` (`JIDU6J01`) via WSL
+### Stage 1A — Flash OpenWrt onto MediaTek `JIDU6J01` (`6201 / 6401 / 6601 / 6701`) & `JIDU6101` (Official `25.12.7`)
 
-> **Hardware Warning:** Use images specifically built for the **MediaTek `MT7986` JioRouter AX6000 (`JIDU 6401` / `JIDU6J01`)** only. **Do NOT** flash `JIDU6J01` images onto `JIDU6J11` or Qualcomm-based hardware, and never disconnect Ethernet or power mid-flash.
+> **Hardware Warning:** Use images specifically built for the **MediaTek `MT7986` JioRouter AX6000** (`jiorouter_ax6000-jidu6j01` for `6201/6401/6601/6701`, or `jiorouter_ax6000-jidu6101` for `6101`). Official stable releases are hosted at **[downloads.openwrt.org (`25.12.7 mediatek/filogic`)](https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/)** and **[Firmware Selector (`25.12.7`)](https://firmware-selector.openwrt.org/?version=25.12.7&target=mediatek%2Ffilogic&id=jiorouter_ax6000-jidu6j01)**. **Do NOT** flash `JIDU6J01` images or `flasher.py` onto Snapdragon `JIDU6J11`, and never disconnect Ethernet or power mid-flash.
 
 1. **Install WSL (if not installed):** Open PowerShell as Administrator, run `wsl --install`, reboot if prompted, and open **Ubuntu**.
 2. **Install Python & SSH dependencies inside Ubuntu/WSL:**
@@ -140,6 +140,30 @@ Execute Stages 1 through 5 in order. **Stage 6 (SQM CAKE)** is optional and inte
 6. **Wait 4–5 Minutes:** The script unlocks stock SSH, uploads and boots the temporary `initramfs` image, flashes permanent `squashfs-sysupgrade.bin`, and reboots. An informational disconnect/error at the very end during the final reboot is normal.
 
 **Verify:** Open `http://192.168.1.1` in your browser; the OpenWrt LuCI interface should load.
+
+---
+
+### Stage 1B — Qualcomm Snapdragon `JIDU6J11` Series (`6111 / 6411 / 6611 / 6711 / 6811 / 6911` — Official `SNAPSHOT`)
+
+Unlike MediaTek `JIDU6J01` (which ships on stable OpenWrt `25.12.7`), the **Qualcomm Snapdragon `IPQ9554` `JIDU6J11` family** (`qualcommbe/ipq95xx`, merged in [openwrt/openwrt#26498](https://github.com/openwrt/openwrt/pull/26498)) currently runs **Official OpenWrt `SNAPSHOT` only** ([SNAPSHOT `qualcommbe/ipq95xx`](https://downloads.openwrt.org/snapshots/targets/qualcommbe/ipq95xx/)). Follow these strict hardware rules before flashing:
+
+1. **Match Your Exact SKU Image (Required for Wi-Fi BDF Calibration):** Each `6J11` variant has its own image ID (`jiorouter_ax6000-jidu6111`, `jidu6411`, `jidu6611`, `jidu6711`, `jidu6811`, `jidu6911`). Never flash the wrong SKU.
+2. **Check Your Exact UART Serial Voltage Before Connecting TX/RX:**
+   - `6111`, `6411`, `6611` → **`3.3 V` UART** (`115200 8N1`)
+   - `6711`, `6811`, `6911` → **`1.8 V` UART ONLY** *(connecting a `3.3 V` adapter can permanently damage the SoC UART pins)*
+3. **Mandatory Partition Backup Before First `sysupgrade`:** Back up stock `0:ART` (MACs + RF calibration), `MFG`, `0:BDF`, plus `rootfs_1`, `rootfs`, `customfs`, and U-Boot `printenv`. The first OpenWrt `sysupgrade` rewrites U-Boot env (`mtdparts`, `bootcmd`, `bootargs`) and formats `ubi`.
+4. **Pre-Bundle LuCI via Firmware Selector (Strongly Recommended for Snapshot):** Snapshot builds exclude LuCI by default, and kernel `kmod-*` builds change daily (`vermagic`). Open **[OpenWrt Firmware Selector (`SNAPSHOT`)](https://firmware-selector.openwrt.org/?version=SNAPSHOT&target=qualcommbe%2Fipq95xx&id=jiorouter_ax6000-jidu6111)**, pick your **exact** `jidu6x11` SKU, click **Customize installed packages**, add **`luci luci-ssl owut luci-app-attendedsysupgrade`** (plus any `kmod-usb3`, `kmod-wireguard`, `wireguard-tools`, `pbr`, `sqm-scripts`, `nlbwmon` you plan to use), wait for the custom build, and download both `-initramfs-uImage.itb` and `-squashfs-sysupgrade.bin`.
+5. **TFTP Boot `initramfs` → Flash `sysupgrade` ([PR #26498](https://github.com/openwrt/openwrt/pull/26498)):**
+   ```sh
+   # At the U-Boot prompt (UART 115200 8N1; use 3.3V or 1.8V matching your SKU):
+   setenv ipaddr 192.168.1.1
+   setenv serverip 192.168.1.2
+   tftpboot 0x44000000 openwrt-qualcommbe-ipq95xx-jiorouter_ax6000-<sku>-initramfs-uImage.itb
+   bootm 0x44000000
+   # Once OpenWrt initramfs boots, copy sysupgrade to /tmp and flash:
+   sysupgrade /tmp/openwrt-qualcommbe-ipq95xx-jiorouter_ax6000-<sku>-squashfs-sysupgrade.bin
+   ```
+   *(If you flashed a stock raw `SNAPSHOT` without LuCI, configure WAN first over SSH in Stages 2–3, then install `apk update && apk add luci luci-ssl` immediately while your snapshot build is current.)*
 
 ---
 
@@ -238,9 +262,11 @@ wifi reload
 
 ---
 
-### Stage 5 — All-Core Packet Steering & Persistent AQL Airtime Limits
+### Stage 5 — All-Core Packet Steering & Persistent AQL Airtime Limits (`mt76` on `6J01`)
 
-Enabling `packet_steering='2'` spreads receive packet processing (`rps_cpus=f`) across all 4 `MT7986` cores, and capping `aql_txq_limit` to **`2500 2500` µs** keeps Wi-Fi driver transmit queues shallow under load across reboots, hotplug reloads, and sysupgrades:
+> **Snapdragon `JIDU6J11` Note:** `packet_steering='2'` works on both MediaTek `6J01` and Qualcomm `6J11`, **but `aql_txq_limit` (`mt76`) applies ONLY to MediaTek `JIDU6J01` / `6101`** — skip the `aql_txq_limit` commands and hotplug script on `JIDU6J11` (`ath11k`).
+
+Enabling `packet_steering='2'` spreads receive packet processing (`rps_cpus=f`) across all 4 cores, and capping `aql_txq_limit` to **`2500 2500` µs** keeps MediaTek `mt76` Wi-Fi driver transmit queues shallow under load across reboots, hotplug reloads, and sysupgrades:
 
 ```sh
 uci set network.globals.packet_steering='2'
@@ -519,13 +545,14 @@ rm -f /tmp/carbon-edge-install.sh
 
 ---
 
-## 8. Future OpenWrt Firmware Upgrades Without Headache (`25.12.7+`)
+## 8. Future OpenWrt Firmware Upgrades Without Headache (`25.12.7+` & `6J11` Snapshot)
 
-Once running official OpenWrt (`25.12.7+`), future point releases (`25.12.8`, etc.) preserve your WireGuard, PBR, Wi-Fi, SQM, `nlbwmon`, and Carbon Edge configs automatically if you keep custom paths registered:
+Once running official OpenWrt (`25.12.7+` on `6J01` or `SNAPSHOT` on `6J11`), future upgrades (`25.12.8`, newer `SNAPSHOT` builds, or `6J11` Snapshot → Future Official Stable) preserve your WireGuard, PBR, Wi-Fi, SQM, `nlbwmon`, and Carbon Edge configs automatically if you keep custom paths registered:
 
-1. **Protect custom scripts once:** Ensure `/opt/scripts`, `/etc/hotplug.d/net/99-aql-limit`, and `/etc/config/carbon_edge` appear in `/etc/sysupgrade.conf` (verify with `sysupgrade -l | grep pia_wg`).
+1. **Protect custom scripts once:** Ensure `/opt/scripts`, `/etc/config/carbon_edge`, and *(on MediaTek `6J01` only)* `/etc/hotplug.d/net/99-aql-limit` appear in `/etc/sysupgrade.conf` (verify with `sysupgrade -l`).
 2. **Back up before upgrading:** `sysupgrade -b /tmp/pre-upgrade-backup.tar.gz` (or **System → Backup / Flash Firmware → Generate archive**).
 3. **1-Click Custom Firmware Upgrade (recommended):** Install `luci-app-attendedsysupgrade` + `owut`. Open **System → Attended Sysupgrade** in LuCI (or run `owut upgrade` over SSH) — OpenWrt builds a custom firmware image containing all your installed packages (`wpad-openssl`, `dnsmasq-full`, `wireguard-tools`, `pbr`, `nlbwmon`, `sqm-scripts`, `luci-app-attendedsysupgrade`), verifies SHA-256, flashes cleanly, and keeps all settings intact.
+   - **`JIDU6J11` Snapshot Tip:** On `SNAPSHOT`, **always** use **`owut upgrade`** / **Attended Sysupgrade** (or generate a fresh matching image in **[Firmware Selector](https://firmware-selector.openwrt.org/?version=SNAPSHOT&target=qualcommbe%2Fipq95xx&id=jiorouter_ax6000-jidu6111)**) instead of manually upgrading kernel modules after days of snapshot drift; when the next OpenWrt stable branch adds `qualcommbe/ipq95xx`, `owut upgrade --version-to <stable>` migrates `6J11` cleanly off Snapshot onto Stable.
 4. **Restore Carbon Edge UI files (only if installed via `--files`):** If Carbon Edge is not registered in `apk`, re-run:
    ```sh
    curl -fsSL https://github.com/Biraj2004/luci-theme-carbon-edge/releases/latest/download/carbon-edge-install.sh -o /tmp/carbon-edge-install.sh

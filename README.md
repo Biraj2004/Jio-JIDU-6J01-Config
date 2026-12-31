@@ -16,6 +16,19 @@ A generalized, privacy-safe **[OpenWrt 25.12.7](https://github.com/openwrt/openw
 
 ---
 
+## Supported JioRouter AX6000 Models & Official Firmware Links
+
+Every JioRouter AX6000 model falls into **one of two completely separate hardware families**. **Never cross-flash firmware or flashing scripts between MediaTek (`6J01`/`6101`) and Qualcomm Snapdragon (`6J11`).**
+
+| Hardware Family | Models / SKUs Covered | SoC & Target | OpenWrt Release Status | Official Links & Upgrade Path |
+| :--- | :--- | :--- | :--- | :--- |
+| **MediaTek Series (`JIDU6J01` / `6101`)** *(Audited in this repo: `JIDU 6401`)* | `JIDU6101` *(own ID)* · `JIDU6J01` (`6201`, **`6401`**, `6601`, `6701`) | MediaTek Filogic 830 (`MT7986A`) · `mediatek/filogic` (`No USB`, `5× 1 GbE`) | **Official Stable [`25.12.7`](https://github.com/openwrt/openwrt/releases/tag/v25.12.7)** *(Kernel `6.12.122`, LuCI included)* | [25.12.7 MediaTek Downloads](https://downloads.openwrt.org/releases/25.12.7/targets/mediatek/filogic/) · [Firmware Selector (`jidu6j01`)](https://firmware-selector.openwrt.org/?version=25.12.7&target=mediatek%2Ffilogic&id=jiorouter_ax6000-jidu6j01) · [Upgrade Helper (`v25.12.7-r1`)](https://github.com/Biraj2004/Jio-JIDU-6J01-Config/releases/tag/v25.12.7-r1) · Upgrade cleanly via **Attended Sysupgrade / `owut`** |
+| **Snapdragon Series (`JIDU6J11`)** *(1 SKU = 1 exact BDF image)* | `JIDU6111`, `JIDU6411`, `JIDU6611` *(`3.3V` UART)* · `JIDU6711`, `JIDU6811`, `JIDU6911` *(**`1.8V` UART**)* | Qualcomm Snapdragon `IPQ9554` + `QCN9074` · `qualcommbe/ipq95xx` *(`1× USB 3.0`, `5× 1 GbE`)* | **Official [`SNAPSHOT`](https://downloads.openwrt.org/snapshots/targets/qualcommbe/ipq95xx/)** only *(Kernel `6.18.71`, merged [PR #26498](https://github.com/openwrt/openwrt/pull/26498); **not** in `25.12.7`; no default LuCI)* | [SNAPSHOT `qualcommbe/ipq95xx`](https://downloads.openwrt.org/snapshots/targets/qualcommbe/ipq95xx/) · [Firmware Selector (`SNAPSHOT`, e.g. `jidu6111`)](https://firmware-selector.openwrt.org/?version=SNAPSHOT&target=qualcommbe%2Fipq95xx&id=jiorouter_ax6000-jidu6111) · [OpenWrt Jio ToH](https://toh.openwrt.org/?view=normal&brand=jio) · Pre-bundle `luci` + `luci-ssl` + `owut` in Firmware Selector and upgrade via **`owut upgrade`** |
+
+> **Recommended Best Practice for `JIDU6J11` (Snapdragon) Owners:** Because OpenWrt `SNAPSHOT` omits LuCI by default and kernel `kmod-*` versions rotate daily, open **[Firmware Selector (`SNAPSHOT`)](https://firmware-selector.openwrt.org/)**, select your **exact** model SKU (`jiorouter_ax6000-jidu6111` / `6411` / `6611` / `6711` / `6811` / `6911`), expand **Customize installed packages**, add `luci luci-ssl owut luci-app-attendedsysupgrade`, request a custom build, and always keep backups of `0:ART`, `MFG`, `0:BDF`, `rootfs_1`, `rootfs`, `customfs`, and U-Boot `printenv` before flashing. See **[ROUTER-SETUP-GUIDE.md](./ROUTER-SETUP-GUIDE.md)** for full SKU, UART (`3.3V` vs `1.8V`), driver (`ath11k` vs `mt76`), and Carbon Edge details.
+
+---
+
 ## What NetPulse 6J01 Measures
 
 | Stage / Feature | What It Tests | Why It Matters |
