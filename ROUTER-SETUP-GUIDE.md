@@ -208,6 +208,9 @@ uci add_list network.wan.dns='8.8.4.4'        # Priority 2: Google Secondary DNS
 # Priority 3 (optional): add your ISP's custom DNS below if available
 # uci add_list network.wan.dns='<ISP_DNS>'
 uci commit network
+# Enforce strict Priority 1 -> 2 -> 3 order in dnsmasq (prevents carrier DNS from winning latency races)
+uci set dhcp.@dnsmasq[0].strictorder='1'
+uci commit dhcp && /etc/init.d/dnsmasq restart
 /etc/init.d/network reload
 ```
 
@@ -235,12 +238,19 @@ Both `JIDU6J01` (`xhci-mtk` USB controller) and `JIDU6J11` (`USB 3.0`) support A
 apk update
 apk add mbim-utils kmod-usb-net-cdc-mbim kmod-usb-net-rndis kmod-usb-net-ipheth usbmuxd kmod-usb-net-cdc-ether kmod-usb-net-cdc-ncm usbutils
 
-# 2. Configure 'tether' interface on usb0 (metric 20 so primary fiber wan metric 0 stays preferred when connected)
+# 2. Configure 'tether' interface on usb0 (metric 20 + peerdns='0' so carrier phone RPZ/censorship DNS never overrides 1.1.1.1 / 8.8.4.4)
 uci set network.tether=interface
 uci set network.tether.proto='dhcp'
 uci set network.tether.device='usb0'
 uci set network.tether.metric='20'
+uci set network.tether.peerdns='0'
+uci -q delete network.tether.dns
+uci add_list network.tether.dns='1.1.1.1'
+uci add_list network.tether.dns='8.8.4.4'
 uci commit network
+uci set dhcp.@dnsmasq[0].strictorder='1'
+uci commit dhcp
+/etc/init.d/dnsmasq restart
 
 # 3. Attach 'tether' to the standard 'wan' firewall zone (NAT masquerade + firewall protection)
 WAN_ZONE=$(uci show firewall | awk -F'[][]' '/\.name=.wan./ {print $2; exit}')
