@@ -28,7 +28,7 @@ If you (or an AI agent) are adapting this guide to a different home setup, resol
 | Setup Dimension | Common Options & How to Adapt |
 | :--- | :--- |
 | **1. WAN Type** | **Static IP** (`proto='static'`, `ipaddr`/`netmask`/`gateway`) · **DHCP** (`proto='dhcp'`) · **PPPoE** (`proto='pppoe'`, `username`/`password`, optional `device='wan.<VLAN_ID>'`) |
-| **2. LAN Subnet** | **`192.168.1.1/24`** (default, keeps `192.168.0.1` old router for rollback) · **`192.168.0.1/24`** + `DHCP 10–99` (if preserving static `.0.x` CCTV/NVR devices; keep old router off) · **`192.168.31.1/24`** (if ISP ONT router uses `192.168.1.1`) |
+| **2. LAN Subnet** | **`192.168.1.1/24`** (default, keeps `192.168.0.1` old router for rollback) · **`192.168.0.1/24`** + split DHCP (`.10–.110`, `.161–.204`, `.211–.254` around static `.111–.160` / `.205–.210` CCTV/NVR; keep old router off) · **`192.168.31.1/24`** (if ISP ONT router uses `192.168.1.1`) |
 | **3. ISP IPv6** | **IPv4-only ISP** (`ip -6 route show` has no `::/0` → run **Stage 3C**: `ra/dhcpv6='disabled'`, `filter_aaaa='1'`) · **Native IPv6 ISP** (keep `ra`/`dhcpv6` server & `filter_aaaa='0'`) |
 | **4. SQM (`CAKE`)** | **Skip (`enabled='0'`)** below `150 Mbps` or if raw throughput is preferred · **Enable (Stage 6)** on **`150–200 Mbps+`** lines with heavy multi-device download/gaming contention |
 | **5. Paid VPN & Nodes** | **Skip Section 5** if no paid VPN subscription · **1 Router** (Main only) · **2 Routers** ([`ROUTER-2-GUIDE.md`](./ROUTER-2-GUIDE.md) `lan-ap` or `relayd`) · **3+ Wireless Routers** (True `802.11s` SAE Mesh) |
@@ -194,21 +194,25 @@ Unlike MediaTek `JIDU6J01` (which ships on stable OpenWrt `25.12.7`), the **Qual
 2. Enter a strong `root` password twice and click **Save & Apply** (this secures LuCI and enables Dropbear SSH on port `22`).
 - **LAN Collision & Static-Device Subnet Check:**
    - If your upstream ONT is bridged or uses Static IP (and your old router was `192.168.0.1/24`), keep OpenWrt's default **`192.168.1.1/24`** (or move to `192.168.31.1/24` if your upstream ISP box itself sits at `192.168.1.1`).
-   - **If you have existing static `192.168.0.x` devices on your LAN (e.g., an NVR + IP cameras at `.111–.209`):** Leave your old router powered off and move OpenWrt's `lan` to `192.168.0.1/24` while shrinking the DHCP pool (`192.168.0.10–.99`) so phones/laptops never collide with static cameras/NVR:
+   - **If you have existing static `192.168.0.x` devices on your LAN (e.g., cameras at `.111`–`.160` and an NVR at `.205`–`.210`):** Leave your old router powered off, move OpenWrt's `lan` to `192.168.0.1/24`, and carve DHCP cleanly around your static blocks (giving `189` total DHCP leases across `.10–.110`, `.161–.204`, and `.211–.254` with zero IP collisions):
      ```sh
      # On OpenWrt 25.12+, 'network.lan.ipaddr' uses CIDR notation (e.g. 192.168.0.1/24)
      uci -q delete network.lan.ipaddr
      uci add_list network.lan.ipaddr='192.168.0.1/24'
+     # Pool 1 (.10-.110 = 101 IPs) | Reserves .1-.9 (routers) and .111-.160 (50 cameras)
      uci set dhcp.lan.start='10'
-     uci set dhcp.lan.limit='90'
+     uci set dhcp.lan.limit='101'
+     # Pool 2 (.161-.204 = 44 IPs) | Reserves .205-.210 (NVR block)
+     uci set dhcp.lan_mid=dhcp && uci set dhcp.lan_mid.interface='lan' && uci set dhcp.lan_mid.start='161' && uci set dhcp.lan_mid.limit='44' && uci set dhcp.lan_mid.leasetime='12h' && uci set dhcp.lan_mid.dhcpv4='server' && uci set dhcp.lan_mid.dhcpv6='disabled' && uci set dhcp.lan_mid.ra='disabled'
+     # Pool 3 (.211-.254 = 44 IPs)
+     uci set dhcp.lan_high=dhcp && uci set dhcp.lan_high.interface='lan' && uci set dhcp.lan_high.start='211' && uci set dhcp.lan_high.limit='44' && uci set dhcp.lan_high.leasetime='12h' && uci set dhcp.lan_high.dhcpv4='server' && uci set dhcp.lan_high.dhcpv6='disabled' && uci set dhcp.lan_high.ra='disabled'
      uci commit network && uci commit dhcp
      /etc/init.d/dnsmasq restart && /etc/init.d/network restart
      ```
-     > **Downsides & Scaling Past 90 Devices:**
+     > **Downsides & Scaling Past 189 Devices:**
      > - **Old router conflict:** Keep the old `192.168.0.1` router unplugged while OpenWrt uses `192.168.0.1/24`.
-     > - **90-lease cap (`.10`–`.99`):** Plenty for typical homes (10–40 devices), **but** if you ever connect `>90` simultaneous clients:
-     >   1. **Shorten lease time** (`uci set dhcp.lan.leasetime='2h'`) so temporary guest devices release IPs faster.
-     >   2. **Use the rest of `/24` around your static devices** (up to ~`237` DHCP leases without touching `/24` masks or static cameras) by using `start='10'` / `limit='101'` (`.10`–`.110`) plus extra `dhcp` pool sections (e.g., `.117`–`.208` and `.210`–`.254`), or **create a separate Guest/IoT subnet** (`192.168.30.1/24`, adding `250+` isolated IPs). *(Avoid blindly switching to `/23` `255.255.254.0` unless you also update the subnet mask on every static camera/NVR.)*
+     > - **Shorten lease time for busy guests:** `uci set dhcp.lan.leasetime='2h'` (and on `lan_mid` / `lan_high`) releases temporary guest leases 6× faster.
+     > - **Need 250+ extra devices:** Add a separate Guest/IoT subnet (`192.168.30.1/24`) instead of blindly switching `lan` to `/23` (`255.255.254.0`), which would require updating subnet masks on static cameras/NVR.
 
 **Verify:** Connect via `ssh root@192.168.1.1` using your new password.
 
