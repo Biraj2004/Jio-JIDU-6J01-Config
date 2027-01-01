@@ -204,6 +204,11 @@ Unlike MediaTek `JIDU6J01` (which ships on stable OpenWrt `25.12.7`), the **Qual
      uci commit network && uci commit dhcp
      /etc/init.d/dnsmasq restart && /etc/init.d/network restart
      ```
+     > **Downsides & Scaling Past 90 Devices:**
+     > - **Old router conflict:** Keep the old `192.168.0.1` router unplugged while OpenWrt uses `192.168.0.1/24`.
+     > - **90-lease cap (`.10`–`.99`):** Plenty for typical homes (10–40 devices), **but** if you ever connect `>90` simultaneous clients:
+     >   1. **Shorten lease time** (`uci set dhcp.lan.leasetime='2h'`) so temporary guest devices release IPs faster.
+     >   2. **Use the rest of `/24` around your static devices** (up to ~`237` DHCP leases without touching `/24` masks or static cameras) by using `start='10'` / `limit='101'` (`.10`–`.110`) plus extra `dhcp` pool sections (e.g., `.117`–`.208` and `.210`–`.254`), or **create a separate Guest/IoT subnet** (`192.168.30.1/24`, adding `250+` isolated IPs). *(Avoid blindly switching to `/23` `255.255.254.0` unless you also update the subnet mask on every static camera/NVR.)*
 
 **Verify:** Connect via `ssh root@192.168.1.1` using your new password.
 
