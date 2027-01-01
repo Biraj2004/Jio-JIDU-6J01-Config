@@ -1,0 +1,346 @@
+#!/bin/sh
+# Generalized 1-command role switcher for Secondary JioRouter AX6000 (OpenWrt 25.12+ / SNAPSHOT)
+# Configure defaults via flags or environment variables before running.
+set -e
+
+NODE_IP="${NODE_IP:-192.168.1.2}"
+MAIN_GW="${MAIN_GW:-192.168.1.1}"
+HOME_5G_SSID="${HOME_5G_SSID:-MyHome_5G}"
+HOME_2G_SSID="${HOME_2G_SSID:-MyHome_2.4G}"
+HOME_KEY="${HOME_KEY:-ChangeMeWiFiPass}"
+FALLBACK_IP="${FALLBACK_IP:-192.168.10.2}"
+COUNTRY="${COUNTRY:-IN}"
+
+usage() {
+	cat << 'USAGE'
+Usage:
+  node2-mode status
+  node2-mode extender [--ssid "<SSID>"] [--key "<PASS>"] [--band 5g|2g] [--enc psk2|sae|sae-mixed|none] [--channel <ch|auto>] [--dhcp|--static] [--node-ip <IP>] [--gw <MAIN_GW>] [--ap-ssid "<5G_AP>"] [--ap-2g "<2G_AP>"] [--ap-key "<AP_PASS>"]
+  node2-mode lan-ap   [--ch5g <36|60|149>] [--ch2g <1|6|11>] [--node-ip <IP>] [--gw <MAIN_GW>]
+  node2-mode mesh     [--mesh-id "<MESH_ID>"] [--mesh-key "<MESH_KEY>"] [--band 5g|2g] [--channel <ch>] [--node-ip <IP>] [--gw <MAIN_GW>]
+
+Examples:
+  # 1A. Wireless Extender to main home Wi-Fi (static IP via relayd):
+  node2-mode extender --ssid "Home_5G" --key "WiFiPass123" --node-ip 192.168.1.2 --gw 192.168.1.1
+
+  # 1B. Wireless Extender to ANY foreign Wi-Fi or mobile hotspot (auto DHCP):
+  node2-mode extender --ssid "Hotspot" --key "HotspotPass" --band 2g --dhcp
+
+  # 2. Wired LAN Extender (Dumb AP — plug Ethernet from main router into ANY port):
+  node2-mode lan-ap --ch5g 36 --ch2g 6
+
+  # 3. True 802.11s SAE Mesh Node (recommended when running 3+ wireless nodes):
+  node2-mode mesh --mesh-id "HOME-MESH" --mesh-key "StrongMeshPass123" --band 5g --channel 36
+USAGE
+}
+
+set_lan_ports() {
+	local include_wan="$1"
+	local idx
+	idx="$(uci show network | awk -F'[][]' '/\.name=.br-lan./ {print $2; exit}')"
+	[ -n "$idx" ] || { echo "Error: br-lan device not found" >&2; exit 1; }
+	uci -q delete "network.@device[$idx].ports" || true
+	for p in lan1 lan2 lan3 lan4; do
+		uci add_list "network.@device[$idx].ports=$p"
+	done
+	if [ "$include_wan" = "1" ]; then
+		uci add_list "network.@device[$idx].ports=wan"
+	fi
+}
+
+set_fw_lan_networks() {
+	local idx
+	idx="$(uci show firewall | awk -F'[][]' '/\.name=.lan./ {print $2; exit}')"
+	[ -n "$idx" ] || return 0
+	uci -q delete "firewall.@zone[$idx].network" || true
+	for net in "$@"; do
+		uci add_list "firewall.@zone[$idx].network=$net"
+	done
+}
+
+configure_common_aps() {
+	local ssid5="$1" ssid2="$2" apkey="$3" ch5="$4" ch2="$5" country="$6"
+	uci set wireless.radio0.country="$country"
+	uci set wireless.radio0.channel="$ch2"
+	uci set wireless.radio0.htmode='HE20'
+	uci set wireless.radio0.cell_density='0'
+	uci set wireless.radio0.disabled='0'
+
+	uci set wireless.radio1.country="$country"
+	uci set wireless.radio1.channel="$ch5"
+	uci set wireless.radio1.htmode='HE40'
+	uci set wireless.radio1.cell_density='0'
+	uci set wireless.radio1.disabled='0'
+
+	uci set wireless.default_radio0.device='radio0'
+	uci set wireless.default_radio0.network='lan'
+	uci set wireless.default_radio0.mode='ap'
+	uci set wireless.default_radio0.ssid="$ssid2"
+	uci set wireless.default_radio0.encryption='psk2'
+	uci set wireless.default_radio0.key="$apkey"
+	uci set wireless.default_radio0.disassoc_low_ack='0'
+	uci set wireless.default_radio0.uapsd='0'
+	uci set wireless.default_radio0.ieee80211k='1'
+	uci set wireless.default_radio0.disabled='0'
+
+	uci set wireless.default_radio1.device='radio1'
+	uci set wireless.default_radio1.network='lan'
+	uci set wireless.default_radio1.mode='ap'
+	uci set wireless.default_radio1.ssid="$ssid5"
+	uci set wireless.default_radio1.encryption='psk2'
+	uci set wireless.default_radio1.key="$apkey"
+	uci set wireless.default_radio1.disassoc_low_ack='0'
+	uci set wireless.default_radio1.uapsd='0'
+	uci set wireless.default_radio1.ieee80211k='1'
+	uci set wireless.default_radio1.disabled='0'
+}
+
+apply_all() {
+	uci commit network
+	uci commit wireless
+	uci commit dhcp
+	uci commit firewall
+	uci commit usteer 2>/dev/null || true
+	/etc/init.d/usteer enable 2>/dev/null || true
+	/etc/init.d/usteer restart 2>/dev/null || true
+	/etc/init.d/relayd enable 2>/dev/null || true
+	/etc/init.d/relayd restart 2>/dev/null || true
+	/etc/init.d/firewall restart
+	/etc/init.d/dnsmasq restart
+	/etc/init.d/odhcpd restart
+	/etc/init.d/network restart
+	wifi reload
+	[ -x /usr/sbin/jio-led-monitor ] && ( sleep 3; /usr/sbin/jio-led-monitor --once ) &
+}
+
+cmd_extender() {
+	local ssid="$HOME_5G_SSID" key="$HOME_KEY" band="5g" enc="psk2" ch="" mode_ip="auto"
+	local ap_ssid="$HOME_5G_SSID" ap_2g="$HOME_2G_SSID" ap_key="$HOME_KEY"
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--ssid) ssid="$2"; shift 2 ;;
+			--key) key="$2"; shift 2 ;;
+			--band) band="$2"; shift 2 ;;
+			--enc) enc="$2"; shift 2 ;;
+			--channel) ch="$2"; shift 2 ;;
+			--dhcp) mode_ip="dhcp"; shift ;;
+			--static) mode_ip="static"; shift ;;
+			--node-ip) NODE_IP="$2"; shift 2 ;;
+			--gw) MAIN_GW="$2"; shift 2 ;;
+			--ap-ssid) ap_ssid="$2"; shift 2 ;;
+			--ap-2g) ap_2g="$2"; shift 2 ;;
+			--ap-key) ap_key="$2"; shift 2 ;;
+			*) echo "Unknown arg: $1" >&2; usage; exit 1 ;;
+		esac
+	done
+
+	if [ "$mode_ip" = "auto" ]; then
+		if [ "$ssid" = "$HOME_5G_SSID" ] || [ "$ssid" = "$HOME_2G_SSID" ]; then
+			mode_ip="static"
+		else
+			mode_ip="dhcp"
+		fi
+	fi
+
+	local sta_dev="radio1" ch5="36" ch2="1"
+	if [ "$band" = "2g" ]; then
+		sta_dev="radio0"
+		ch2="${ch:-auto}"
+	else
+		sta_dev="radio1"
+		ch5="${ch:-auto}"
+	fi
+
+	set_lan_ports 0
+	uci set network.lan.proto='static'
+	uci set network.lan.ipaddr="$FALLBACK_IP"
+	uci set network.lan.netmask='255.255.255.0'
+	uci -q delete network.lan.gateway || true
+	uci -q delete network.lan.dns || true
+
+	uci set network.wwan=interface
+	if [ "$mode_ip" = "static" ]; then
+		uci set network.wwan.proto='static'
+		uci set network.wwan.ipaddr="$NODE_IP"
+		uci set network.wwan.netmask='255.255.255.0'
+		uci set network.wwan.gateway="$MAIN_GW"
+		uci set network.wwan.peerdns='0'
+		uci -q delete network.wwan.dns || true
+		uci add_list network.wwan.dns='1.1.1.1'
+		uci add_list network.wwan.dns='8.8.4.4'
+	else
+		uci set network.wwan.proto='dhcp'
+		uci -q delete network.wwan.ipaddr || true
+		uci -q delete network.wwan.netmask || true
+		uci -q delete network.wwan.gateway || true
+		uci -q delete network.wwan.dns || true
+	fi
+
+	uci set network.relay_bridge=interface
+	uci set network.relay_bridge.proto='relay'
+	uci -q delete network.relay_bridge.network || true
+	uci add_list network.relay_bridge.network='lan'
+	uci add_list network.relay_bridge.network='wwan'
+	if [ "$mode_ip" = "static" ]; then
+		uci set network.relay_bridge.ipaddr="$NODE_IP"
+	else
+		uci -q delete network.relay_bridge.ipaddr || true
+	fi
+
+	set_fw_lan_networks lan wwan
+
+	uci set dhcp.lan.ignore='1'
+	uci set dhcp.lan.dhcpv6='disabled'
+	uci set dhcp.lan.ra='disabled'
+
+	uci -q delete wireless.mesh0 || true
+	configure_common_aps "$ap_ssid" "$ap_2g" "$ap_key" "$ch5" "$ch2" "$COUNTRY"
+
+	uci set wireless.wwan=wifi-iface
+	uci set wireless.wwan.device="$sta_dev"
+	uci set wireless.wwan.network='wwan'
+	uci set wireless.wwan.mode='sta'
+	uci set wireless.wwan.ssid="$ssid"
+	uci set wireless.wwan.encryption="$enc"
+	if [ "$enc" != "none" ]; then
+		uci set wireless.wwan.key="$key"
+	else
+		uci -q delete wireless.wwan.key || true
+	fi
+	uci set wireless.wwan.disabled='0'
+
+	uci set system.@system[0].notes="mode=extender ssid=$ssid band=$band ip=$mode_ip"
+	uci commit system
+
+	apply_all
+	echo "Configured mode: WIRELESS EXTENDER (relayd -> '$ssid' [$band, $mode_ip], fallback LAN IP $FALLBACK_IP)"
+}
+
+cmd_lan_ap() {
+	local ch5="36" ch2="6"
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--ch5g) ch5="$2"; shift 2 ;;
+			--ch2g) ch2="$2"; shift 2 ;;
+			--node-ip) NODE_IP="$2"; shift 2 ;;
+			--gw) MAIN_GW="$2"; shift 2 ;;
+			*) echo "Unknown arg: $1" >&2; usage; exit 1 ;;
+		esac
+	done
+
+	set_lan_ports 1
+	uci set network.lan.proto='static'
+	uci set network.lan.ipaddr="$NODE_IP"
+	uci set network.lan.netmask='255.255.255.0'
+	uci set network.lan.gateway="$MAIN_GW"
+	uci -q delete network.lan.dns || true
+	uci add_list network.lan.dns='1.1.1.1'
+	uci add_list network.lan.dns='8.8.4.4'
+
+	uci -q delete network.relay_bridge || true
+	uci -q delete network.wwan || true
+	uci set network.wan.proto='none'
+
+	set_fw_lan_networks lan
+
+	uci set dhcp.lan.ignore='1'
+	uci set dhcp.lan.dhcpv6='disabled'
+	uci set dhcp.lan.ra='disabled'
+
+	uci -q delete wireless.wwan || true
+	uci -q delete wireless.mesh0 || true
+	configure_common_aps "$HOME_5G_SSID" "$HOME_2G_SSID" "$HOME_KEY" "$ch5" "$ch2" "$COUNTRY"
+
+	uci set system.@system[0].notes="mode=lan-ap"
+	uci commit system
+
+	apply_all
+	echo "Configured mode: WIRED LAN EXTENDER (Dumb AP) at $NODE_IP (plug main router into ANY port: WAN or LAN1-4)"
+}
+
+cmd_mesh() {
+	local mesh_id="HOME-MESH" mesh_key="ChangeMeMeshKey123" band="5g" ch="36"
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--mesh-id) mesh_id="$2"; shift 2 ;;
+			--mesh-key) mesh_key="$2"; shift 2 ;;
+			--band) band="$2"; shift 2 ;;
+			--channel) ch="$2"; shift 2 ;;
+			--node-ip) NODE_IP="$2"; shift 2 ;;
+			--gw) MAIN_GW="$2"; shift 2 ;;
+			*) echo "Unknown arg: $1" >&2; usage; exit 1 ;;
+		esac
+	done
+
+	local mesh_dev="radio1" ch5="36" ch2="1"
+	if [ "$band" = "2g" ]; then
+		mesh_dev="radio0"
+		ch2="${ch:-1}"
+	else
+		mesh_dev="radio1"
+		ch5="${ch:-36}"
+	fi
+
+	set_lan_ports 1
+	uci set network.lan.proto='static'
+	uci set network.lan.ipaddr="$NODE_IP"
+	uci set network.lan.netmask='255.255.255.0'
+	uci set network.lan.gateway="$MAIN_GW"
+	uci -q delete network.lan.dns || true
+	uci add_list network.lan.dns='1.1.1.1'
+	uci add_list network.lan.dns='8.8.4.4'
+
+	uci -q delete network.relay_bridge || true
+	uci -q delete network.wwan || true
+	uci set network.wan.proto='none'
+
+	set_fw_lan_networks lan
+
+	uci set dhcp.lan.ignore='1'
+	uci set dhcp.lan.dhcpv6='disabled'
+	uci set dhcp.lan.ra='disabled'
+
+	uci -q delete wireless.wwan || true
+	configure_common_aps "$HOME_5G_SSID" "$HOME_2G_SSID" "$HOME_KEY" "$ch5" "$ch2" "$COUNTRY"
+
+	uci set wireless.mesh0=wifi-iface
+	uci set wireless.mesh0.device="$mesh_dev"
+	uci set wireless.mesh0.network='lan'
+	uci set wireless.mesh0.mode='mesh'
+	uci set wireless.mesh0.mesh_id="$mesh_id"
+	uci set wireless.mesh0.encryption='sae'
+	uci set wireless.mesh0.key="$mesh_key"
+	uci set wireless.mesh0.mesh_fwding='1'
+	uci set wireless.mesh0.mesh_rssi_threshold='0'
+	uci set wireless.mesh0.disabled='0'
+
+	uci set system.@system[0].notes="mode=mesh mesh_id=$mesh_id band=$band"
+	uci commit system
+
+	apply_all
+	echo "Configured mode: 802.11s MESH NODE (mesh_id='$mesh_id' on $mesh_dev, IP $NODE_IP)"
+}
+
+cmd_status() {
+	echo "=== ROUTER 2 MODE & HARDWARE ==="
+	echo "Hostname: $(uci -q get system.@system[0].hostname)"
+	echo "Notes:    $(uci -q get system.@system[0].notes || echo default)"
+	echo "WAN MAC:  $(cat /sys/class/net/wan/address 2>/dev/null || uci -q get network.@device[5].macaddr)"
+	echo "LAN MAC:  $(cat /sys/class/net/br-lan/address 2>/dev/null)"
+	echo "LED:      $(cat /tmp/jio-led.state 2>/dev/null || echo unknown)"
+	echo "=== IPv4 & DEFAULT ROUTE ==="
+	ip -4 addr show | grep -E "br-lan|phy|wan|usb0|inet "
+	ip -4 route show default
+	echo "=== WIRELESS INTERFACES ==="
+	iwinfo | grep -E "ESSID|Mode:|Channel:|Signal:|Bit Rate:"
+	echo "=== SERVICES ==="
+	ps w | grep -E "relayd|usteer|jio-led" | grep -v grep || true
+}
+
+case "${1:-status}" in
+	extender) shift; cmd_extender "$@" ;;
+	lan-ap)   shift; cmd_lan_ap "$@" ;;
+	mesh)     shift; cmd_mesh "$@" ;;
+	status)   cmd_status ;;
+	*)        usage; exit 1 ;;
+esac

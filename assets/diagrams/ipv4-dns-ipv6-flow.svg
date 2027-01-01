@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 420" width="1120" height="420" font-family="Segoe UI, Inter, system-ui, -apple-system, sans-serif">
+  <rect width="1120" height="420" rx="16" fill="#0b1120"/>
+  <text x="560" y="38" text-anchor="middle" fill="#f8fafc" font-size="20" font-weight="700">IPv4-Only ISP Cleanup &amp; strictorder DNS Priority Flow</text>
+  <text x="560" y="60" text-anchor="middle" fill="#94a3b8" font-size="13">Why disabling dead LAN IPv6 RA + filter_aaaa=1 and ordering DNS fixes mobile game/app loading stalls</text>
+
+  <!-- Left: Problem -->
+  <rect x="40" y="88" width="490" height="290" rx="14" fill="#1f1215" stroke="#f87171" stroke-width="1.8"/>
+  <text x="285" y="118" text-anchor="middle" fill="#fca5a5" font-size="15.5" font-weight="700">Before: Default OpenWrt on an IPv4-Only ISP</text>
+
+  <rect x="65" y="140" width="440" height="62" rx="8" fill="#111827" stroke="#374151"/>
+  <text x="82" y="162" fill="#f87171" font-size="12.5" font-weight="700">1. Dead Local ULA IPv6 Advertised (ra='server', dhcpv6='server')</text>
+  <text x="82" y="182" fill="#cbd5e1" font-size="11.5">Phones get fdxx:... IPv6 even though WAN has no public ::/0 IPv6 route</text>
+
+  <rect x="65" y="216" width="440" height="62" rx="8" fill="#111827" stroke="#374151"/>
+  <text x="82" y="238" fill="#f87171" font-size="12.5" font-weight="700">2. IPv6 AAAA Records Returned (filter_aaaa='0')</text>
+  <text x="82" y="258" fill="#cbd5e1" font-size="11.5">Games/SDKs try AAAA IPv6 first → hit dead fdxx:... road → hang/stall</text>
+
+  <rect x="65" y="292" width="440" height="66" rx="8" fill="#111827" stroke="#374151"/>
+  <text x="82" y="314" fill="#fbbf24" font-size="12.5" font-weight="700">3. No strictorder / ECS-Stripped Cloudflare #1 (Optional Pitfall)</text>
+  <text x="82" y="334" fill="#cbd5e1" font-size="11.5">Without strictorder=1, dnsmasq races servers; 1.1.1.1 strips ECS which can</text>
+  <text x="82" y="349" fill="#cbd5e1" font-size="11.5">route regional CDNs/games suboptimally on some ISPs</text>
+
+  <!-- Right: Fixed -->
+  <rect x="590" y="88" width="490" height="290" rx="14" fill="#06221b" stroke="#34d399" stroke-width="1.8"/>
+  <text x="835" y="118" text-anchor="middle" fill="#6ee7b7" font-size="15.5" font-weight="700">After: Clean IPv4-Only + strictorder='1' DNS</text>
+
+  <rect x="615" y="140" width="440" height="62" rx="8" fill="#0f172a" stroke="#1e293b"/>
+  <text x="632" y="162" fill="#34d399" font-size="12.5" font-weight="700">1. Clean LAN (dhcpv6='disabled', ra='disabled')</text>
+  <text x="632" y="182" fill="#e2e8f0" font-size="11.5">Devices receive clean IPv4-only config (100% reversible if ISP adds IPv6)</text>
+
+  <rect x="615" y="216" width="440" height="62" rx="8" fill="#0f172a" stroke="#1e293b"/>
+  <text x="632" y="238" fill="#34d399" font-size="12.5" font-weight="700">2. IPv4-Only DNS Answers (filter_aaaa='1')</text>
+  <text x="632" y="258" fill="#e2e8f0" font-size="11.5">dnsmasq returns working IPv4 A records only → instant game/app load</text>
+
+  <rect x="615" y="292" width="440" height="66" rx="8" fill="#0f172a" stroke="#1e293b"/>
+  <text x="632" y="314" fill="#38bdf8" font-size="12.5" font-weight="700">3. Strict Top-to-Bottom DNS (strictorder='1', peerdns='0')</text>
+  <text x="632" y="334" fill="#e2e8f0" font-size="11.5">Priority 1 (&lt;ISP_DNS&gt; or 1.1.1.1) → Priority 2 → Priority 3 only on</text>
+  <text x="632" y="349" fill="#e2e8f0" font-size="11.5">timeout; keeps local ISP CDN peering + automatic public DNS failback</text>
+
+  <text x="560" y="402" text-anchor="middle" fill="#64748b" font-size="11">Verify anytime: nslookup game-assets.clashroyaleapp.com 127.0.0.1 (returns IPv4 A records only when filter_aaaa='1')</text>
+</svg>

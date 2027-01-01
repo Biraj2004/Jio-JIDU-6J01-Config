@@ -10,11 +10,32 @@ A generalized, privacy-safe, start-to-finish blueprint for replacing a legacy IS
 
 ## 1. Use Case, Architecture & Core Engineering Rules
 
+![JioRouter AX6000 Multi-Node & Failover Reference Architecture](./assets/diagrams/network-topology.svg)
+
 Replacing a primary home router cleanly means matching what your ISP expects on the **WAN** port while keeping your **LAN** subnet separate from your old router. Putting OpenWrt *behind* your old router causes Double NAT, higher ping, and port issues; swapping it *directly onto the ONT/ONU* eliminates all of that while keeping your old router untouched as an instant physical backup.
+
+### Hardware & Firmware Parity (`JIDU6J01` vs. `JIDU6J11`)
+
+| Hardware Family | Models / SKUs | SoC & Wi-Fi Driver | OpenWrt Version & Notes |
+| :--- | :--- | :--- | :--- |
+| **MediaTek `JIDU6J01` / `6101`** *(audited live)* | `6101`, `6201`, **`6401`**, `6601`, `6701` | `MT7986A` (`mt76` / `mt7915`, `mediatek/filogic`) | **Official Stable [`25.12.7`](https://github.com/openwrt/openwrt/releases/tag/v25.12.7)** (Kernel `6.12.122`, LuCI included, `AQL 2500/2500 µs` supported, `3.3V` UART) |
+| **Snapdragon `JIDU6J11`** *(1 SKU = 1 BDF image)* | `6111/6411/6611` (`3.3V` UART) · `6711/6811/6911` (**`1.8V` UART**) | `IPQ9554` + `QCN9074` (`ath11k`, `qualcommbe/ipq95xx`) | **Official [`SNAPSHOT`](https://downloads.openwrt.org/snapshots/targets/qualcommbe/ipq95xx/)** only ([PR #26498](https://github.com/openwrt/openwrt/pull/26498); pre-bundle `luci luci-ssl owut` in Firmware Selector; skip `mt76` AQL) |
+
+### AI-Agent & Multi-ISP Adaptation Matrix
+
+If you (or an AI agent) are adapting this guide to a different home setup, resolve these 5 variables before applying commands:
+
+| Setup Dimension | Common Options & How to Adapt |
+| :--- | :--- |
+| **1. WAN Type** | **Static IP** (`proto='static'`, `ipaddr`/`netmask`/`gateway`) · **DHCP** (`proto='dhcp'`) · **PPPoE** (`proto='pppoe'`, `username`/`password`, optional `device='wan.<VLAN_ID>'`) |
+| **2. LAN Subnet** | **`192.168.1.1/24`** (default, keeps `192.168.0.1` old router for rollback) · **`192.168.0.1/24`** + `DHCP 10–99` (if preserving static `.0.x` CCTV/NVR devices; keep old router off) · **`192.168.31.1/24`** (if ISP ONT router uses `192.168.1.1`) |
+| **3. ISP IPv6** | **IPv4-only ISP** (`ip -6 route show` has no `::/0` → run **Stage 3C**: `ra/dhcpv6='disabled'`, `filter_aaaa='1'`) · **Native IPv6 ISP** (keep `ra`/`dhcpv6` server & `filter_aaaa='0'`) |
+| **4. SQM (`CAKE`)** | **Skip (`enabled='0'`)** below `150 Mbps` or if raw throughput is preferred · **Enable (Stage 6)** on **`150–200 Mbps+`** lines with heavy multi-device download/gaming contention |
+| **5. Paid VPN & Nodes** | **Skip Section 5** if no paid VPN subscription · **1 Router** (Main only) · **2 Routers** ([`ROUTER-2-GUIDE.md`](./ROUTER-2-GUIDE.md) `lan-ap` or `relayd`) · **3+ Wireless Routers** (True `802.11s` SAE Mesh) |
 
 **Core Engineering Rules:**
 
-- **Rule 1 — Non-Colliding LAN Subnet (`192.168.1.1/24`):** Keep OpenWrt on `192.168.1.1/24` when replacing a `192.168.0.1/24` router on a bridged/static ONT. Avoids IP collisions and keeps your old router ready for instant cable-swap rollback.
+- **Rule 1 — Non-Colliding LAN Subnet (`192.168.1.1/24` vs. Legacy Static-IP `192.168.0.1/24`):** Keep OpenWrt on `192.168.1.1/24` when replacing a `192.168.0.1/24` router on a bridged/static ONT so your old router stays ready for instant cable-swap rollback. *(Exception: if your LAN already has static `192.168.0.x` devices you do not want to re-IP—such as a CCTV NVR + IP cameras—keep OpenWrt on `192.168.0.1/24` while leaving your old router powered off, and narrow OpenWrt's DHCP pool `start`/`limit` below those static IPs.)*
 - **Rule 2 — WAN MAC Cloning + Explicit DNS (`peerdns='0'`):** Copy your old router's WAN MAC onto OpenWrt's `wan` device and configure static DNS with `dnsmasq` caching. Satisfies ISP MAC-IP binding immediately without calling support.
 - **Rule 3 — Through-Wall RF Balance (`HE40` on 5 GHz, `HE20` on 2.4 GHz):** Use `40 MHz` (`HE40`) on 5 GHz for `100`–`300 Mbps` plans (half the noise pickup of `80 MHz`, better wall penetration) and `20 MHz` (`HE20`) on 2.4 GHz, with `disassoc_low_ack='0'` and `uapsd='0'` to stop phones from dropping during idle sleep.
 - **Rule 4 — All-Core Packet Steering + Persistent AQL (`2500/2500 µs`):** Spread receive packet processing across all 4 CPU cores (`rps_cpus=f`) and cap Wi-Fi Airtime Queue Limits (`aql_txq_limit`) so driver transmit queues stay shallow under load.
@@ -171,12 +192,17 @@ Unlike MediaTek `JIDU6J01` (which ships on stable OpenWrt `25.12.7`), the **Qual
 
 1. Open `https://192.168.1.1` (accept the self-signed certificate), log in as `root` (empty password initially), and go to **System → Administration**.
 2. Enter a strong `root` password twice and click **Save & Apply** (this secures LuCI and enables Dropbear SSH on port `22`).
-3. **LAN Collision Check:**
-   - If your upstream ONT is bridged or uses Static IP (and your old router was `192.168.0.1/24`), keep OpenWrt's default **`192.168.1.1/24`**.
-   - Only if your upstream ISP box itself acts as a router at `192.168.1.1`, move OpenWrt's LAN to another private subnet (e.g. `192.168.31.1/24`):
+- **LAN Collision & Static-Device Subnet Check:**
+   - If your upstream ONT is bridged or uses Static IP (and your old router was `192.168.0.1/24`), keep OpenWrt's default **`192.168.1.1/24`** (or move to `192.168.31.1/24` if your upstream ISP box itself sits at `192.168.1.1`).
+   - **If you have existing static `192.168.0.x` devices on your LAN (e.g., an NVR + IP cameras at `.111–.209`):** Leave your old router powered off and move OpenWrt's `lan` to `192.168.0.1/24` while shrinking the DHCP pool (`192.168.0.10–.99`) so phones/laptops never collide with static cameras/NVR:
      ```sh
-     uci set network.lan.ipaddr='192.168.31.1'
-     uci commit network && /etc/init.d/network restart
+     # On OpenWrt 25.12+, 'network.lan.ipaddr' uses CIDR notation (e.g. 192.168.0.1/24)
+     uci -q delete network.lan.ipaddr
+     uci add_list network.lan.ipaddr='192.168.0.1/24'
+     uci set dhcp.lan.start='10'
+     uci set dhcp.lan.limit='90'
+     uci commit network && uci commit dhcp
+     /etc/init.d/dnsmasq restart && /etc/init.d/network restart
      ```
 
 **Verify:** Connect via `ssh root@192.168.1.1` using your new password.
@@ -194,8 +220,10 @@ First **unplug the ONT cable from your old router and power the old router off**
 WAN_IDX=$(uci show network | awk -F'[][]' '/\.name=.wan./ {print $2; exit}')
 echo "Detected wan device index: $WAN_IDX"
 
-# 2. Clone old router WAN MAC & configure Static IP WAN
-#    (If your ISP uses DHCP, set proto='dhcp' and omit ipaddr/netmask/gateway)
+# 2. Clone Old Router WAN MAC & configure Static IP WAN
+#    - If your ISP uses DHCP:   uci set network.wan.proto='dhcp' (omit ipaddr/netmask/gateway)
+#    - If your ISP uses PPPoE:  uci set network.wan.proto='pppoe'; uci set network.wan.username='<USER>'; uci set network.wan.password='<PASS>'
+#      (and if VLAN-tagged, e.g. VLAN 100: uci set network.wan.device='wan.100')
 uci set network.@device[$WAN_IDX].macaddr='<OLD_WAN_MAC>'
 uci set network.wan.proto='static'
 uci set network.wan.ipaddr='<ISP_STATIC_IP>'
@@ -203,7 +231,7 @@ uci set network.wan.netmask='<ISP_NETMASK>'
 uci set network.wan.gateway='<ISP_GATEWAY>'
 uci set network.wan.peerdns='0'
 uci -q delete network.wan.dns
-uci add_list network.wan.dns='1.1.1.1'        # Priority 1: Cloudflare DNS
+uci add_list network.wan.dns='1.1.1.1'        # Priority 1: Cloudflare DNS (or put <ISP_DNS> first for ECS-sensitive CDNs/games)
 uci add_list network.wan.dns='8.8.4.4'        # Priority 2: Google Secondary DNS
 # Priority 3 (optional): add your ISP's custom DNS below if available
 # uci add_list network.wan.dns='<ISP_DNS>'
@@ -213,6 +241,10 @@ uci set dhcp.@dnsmasq[0].strictorder='1'
 uci commit dhcp && /etc/init.d/dnsmasq restart
 /etc/init.d/network reload
 ```
+
+> **Choosing Priority 1 DNS (`<ISP_DNS>` vs. `1.1.1.1` / `8.8.4.4`) with `strictorder='1'`:**
+> - With `strictorder='1'`, `dnsmasq` **strictly tries your DNS servers top-to-bottom** (Priority 1 first, only falling back to Priority 2/3 if Priority 1 times out—unlike default `dnsmasq`, which races servers).
+> - **Cloudflare (`1.1.1.1`)** intentionally strips EDNS Client Subnet (`ECS`) for privacy. On some regional ISPs, `ECS`-sensitive CDNs or mobile games (for example, Supercell's Clash Royale) can stall on `1.1.1.1` or experience higher UDP-53 jitter than your local ISP resolver. If a game/app fails on `1.1.1.1` but works on cellular data, place `<ISP_DNS>` **first** (`<ISP_DNS>` → `1.1.1.1` → `8.8.4.4`) for lowest lookup latency and ISP-local CDN routing while keeping Cloudflare and Google as automatic failbacks.
 
 Now plug the ONT Ethernet cable into the OpenWrt router's **WAN** port.
 
@@ -272,6 +304,52 @@ grep -q "ignore_routes_with_linkdown" /etc/sysctl.conf || printf "\nnet.ipv4.con
 
 ---
 
+### Stage 3C — IPv4-Only ISP Cleanup: Disable Dead LAN IPv6 (`RA`/`DHCPv6`) & Filter `AAAA` Records
+
+![IPv4-Only ISP Cleanup & strictorder DNS Flow](./assets/diagrams/ipv4-dns-ipv6-flow.svg)
+
+**What this does (in plain English):**
+Think of IPv4 and IPv6 as two separate road systems to the internet. Many fiber ISPs only give you **IPv4** (`ip -6 route show` has no public `::/0` default route). Even when your ISP has no IPv6 internet, OpenWrt by default:
+1. Broadcasts a private local-only IPv6 prefix (`fdxx:...`, via **Router Advertisements / `ra`** and **`dhcpv6`**) so phones and laptops think an IPv6 path exists.
+2. Returns IPv6 **`AAAA`** DNS records (`filter_aaaa='0'`) alongside IPv4 **`A`** records.
+
+Web browsers handle dead IPv6 quickly, **but mobile games, C++/Unity SDKs, and smart TVs often try the IPv6 `AAAA` address first over `fdxx:...` and hang on the loading screen** instead of falling back cleanly to IPv4.
+
+**Do I need this? (Better ON or OFF?):**
+- **Check your WAN first:** Run `ip -6 route show | grep default`.
+- **If empty (IPv4-only ISP):** Applying this tweak (**`ra='disabled'`**, **`dhcpv6='disabled'`**, **`filter_aaaa='1'`**) is recommended. Everything on an IPv4-only ISP (including `pbr` with `ipv6_enabled='0'`) runs faster and avoids random app/game loading stalls, with zero downside for normal internet use.
+- **If your ISP provides real public IPv6** (or enables it in the future): Skip this step or reverse it anytime.
+
+```sh
+# Stop advertising local-only fdxx:... IPv6 addresses and strip IPv6 AAAA records from DNS replies
+uci set dhcp.lan.dhcpv6='disabled'
+uci set dhcp.lan.ra='disabled'
+uci set dhcp.@dnsmasq[0].filter_aaaa='1'
+uci commit dhcp
+/etc/init.d/odhcpd restart
+/etc/init.d/dnsmasq restart
+```
+
+**Verify (and toggle Wi-Fi Off/On on phones afterward to drop any old `fdxx:...` IPv6 address):**
+
+```sh
+uci show dhcp.lan | grep -E "dhcpv6|ra"
+uci get dhcp.@dnsmasq[0].filter_aaaa        # Expect: 1
+nslookup game-assets.clashroyaleapp.com 127.0.0.1   # Expect: IPv4 'Address:' lines only, zero IPv6 'AAAA' lines
+```
+
+**100% Reversible Anytime (via SSH or LuCI):**
+- **LuCI (`Network → Interfaces → Edit lan → DHCP Server → IPv6 Settings` & `Network → DHCP and DNS → Filter`):** Switch `RA-Service` and `DHCPv6-Service` back to `server mode`, and uncheck `Filter IPv6 AAAA records`.
+- **SSH Rollback:**
+  ```sh
+  uci set dhcp.lan.dhcpv6='server'
+  uci set dhcp.lan.ra='server'
+  uci set dhcp.@dnsmasq[0].filter_aaaa='0'
+  uci commit dhcp && /etc/init.d/odhcpd restart && /etc/init.d/dnsmasq restart
+  ```
+
+---
+
 ### Stage 4 — Wi-Fi Calibration: Country, Bandwidth, Channels & Stability
 
 - **2.4 GHz (`radio0`):** Use **`HE20` (`20 MHz`)** on the cleanest of Channels **`1`, `6`, or `11`** for maximum through-wall range without overlapping neighboring channels.
@@ -307,6 +385,23 @@ wifi reload
 ```
 
 **Verify:** Run `iwinfo` (wait ~60s first if using a DFS channel) and confirm both `phy0-ap0` and `phy1-ap0` are active at expected channel width and TX power.
+
+---
+
+### Stage 4B (Optional) — Adding a Secondary Consumer Router via 2.4 GHz WDS Without Interference
+
+If you use an older dual-band consumer router (for example, a TP-Link Archer C64) in another room over **2.4 GHz WDS** to feed wired Ethernet devices (such as a PC, smart TV, or CCTV PoE switch/NVR):
+
+1. **Match 2.4 GHz Radio Exactly (Zero Adjacent Bleed):** Set the secondary router's 2.4 GHz channel to the **same fixed channel** as OpenWrt (`1`, `6`, or `11`), **Channel Width = `20 MHz`** (never `Auto` / `40 MHz`), and **Mode = `802.11n only`** (or `802.11g/n mixed` only if legacy IoT needs `802.11g`—never leave `802.11b` enabled).
+2. **Configure 2.4 GHz WDS (`Lock to AP`):** Enable WDS Bridging, run **Survey** to select your main OpenWrt 2.4 GHz SSID & BSSID, check **Lock to AP** (prevents hopping onto another extender/node), set `WPA-PSK/WPA2-PSK`, and verify WDS status shows **`Connected` / `Run`**.
+3. **Eliminate Extra Beacons & 5 GHz Overlap:**
+   - Turn **EasyMesh / OneMesh OFF** on the secondary router (stops extra hidden backhaul beacons on both bands).
+   - If you only need wired LAN ports or 2.4 GHz coverage from the secondary router, turn **5 GHz OFF** (eliminates 5 GHz interference). If you enable 5 GHz, pin it to a non-overlapping channel (e.g., `149`/`153` when main is on `36` or `60`).
+   - Lower secondary 2.4 GHz **Transmit Power** to `Middle` if positioned close to the main router, and prefer **Ethernet** for clients on the secondary router so 2.4 GHz WDS airtime is not halved by wireless client repeating.
+4. **Move Secondary Router Into Main Subnet & Disable DHCP:**
+   - Change the secondary router's **LAN IP** to an unused address in OpenWrt's subnet (e.g., `.3` outside OpenWrt's DHCP pool), turn **DHCP Server OFF**, and leave its **WAN port unplugged**.
+   - **Static Devices Behind WDS (e.g., NVR / Cameras):** Many consumer WDS bridges translate client MACs via Proxy-ARP (showing wired devices behind the bridge under the bridge's WDS MAC in OpenWrt ARP). Always assign static IPs directly on fixed devices (outside OpenWrt's DHCP range) rather than relying on MAC-based DHCP reservations on OpenWrt.
+   - *(Compatibility note: If clients behind a WDS bridge fail DHCP over OpenWrt `mt76`, enable 4-address WDS on OpenWrt via `uci set wireless.default_radio0.wds='1' && uci commit wireless && wifi reload`.)*
 
 ---
 
@@ -350,12 +445,12 @@ grep -q "/etc/hotplug.d/net/99-aql-limit" /etc/sysupgrade.conf || echo "/etc/hot
 
 ---
 
-### Stage 6 (Optional — 150 Mbps+ Plans Only) — SQM (`CAKE` on `wan` with `ingress`)
+### Stage 6 (Optional — `150–200 Mbps+` Plans Only) — SQM (`CAKE` on `wan` with `ingress`)
 
-**When to keep SQM disabled vs. enabled:**
+**When to keep SQM disabled vs. enabled (strictly optional):**
 
-- **Keep SQM disabled (`enabled='0'`)** if your plan is below `150 Mbps`, if you prefer full raw headline throughput, or if Stage 5 (`AQL 2500/2500` + `packet_steering='2'` + `fq_codel`) already keeps your loaded latency Grade `A`–`B`.
-- **Enable CAKE SQM** on `150 Mbps+` plans when multiple devices stream/download simultaneously while someone games or uses voice calls and you see download bufferbloat Grade `C`–`F` in **[NetPulse 6J01](https://biraj2004.github.io/Jio-JIDU-6J01-Config/)**.
+- **Keep SQM disabled (`enabled='0'`)** if your plan is below `150–200 Mbps`, if you prefer full raw headline throughput, or if Stage 5 (`AQL 2500/2500` + `packet_steering='2'` + `fq_codel`) already keeps your loaded latency Grade `A`–`B`.
+- **Enable CAKE SQM** on **`150–200 Mbps+`** plans when multiple devices stream/download simultaneously while someone games or uses voice calls and you see download bufferbloat Grade `C`–`F` in **[NetPulse 6J01](https://biraj2004.github.io/Jio-JIDU-6J01-Config/)**.
 
 > **Why CAKE shaped throughput reads ~4.6% lower:** `CAKE` (`overhead 18`) shapes Layer-2 Ethernet frames *including* packet headers, so TCP payload speed equals roughly `shaped_kbps × 0.954`. Start around `85%`–`92%` of your measured line speed (for example, `137000` / `137000` kbps or `128000` / `136000` kbps on a `150 Mbps` symmetric fiber plan). Note that SQM requires `flow_offloading='0'`.
 
@@ -593,11 +688,113 @@ rm -f /tmp/carbon-edge-install.sh
 
 ---
 
+## 7B. Functional RGB Status LED Mapping (`JIDU6J01` — Optional, Zero VPN Logic)
+
+In official OpenWrt `25.12.7` (and `25.12-SNAPSHOT`) for `jiorouter,ax6000-jidu6j01`, the Device Tree maps `led-boot`, `led-failsafe`, and `led-running` to `led-0` (`red:status`, GPIO `524`, `default-state='on'`), leaving `green:status` (GPIO `525`) and `blue:status` (GPIO `526`) off by default. To make the front RGB status LED reflect real WAN and USB tethering status (with zero VPN LED logic, RAM-cached state to avoid SPI-NAND wear, and `sysupgrade` persistence):
+
+| Scenario | LED Color & Pattern | How It Triggers |
+| :--- | :--- | :--- |
+| **Fiber Internet Online (`wan`)** | **Solid GREEN** | `wan` link up, primary default route on `wan`, and `1.1.1.1` / `8.8.8.8` ping succeeds via `wan` |
+| **USB Phone Tethering Online (`tether` / `usb0`)** | **Solid BLUE** | Active non-`linkdown` default route on `usb0` (when `wan` is down/unplugged) and ping succeeds via `usb0` |
+| **Link / Cable Up, No Internet** | **Blinking RED** (`500 ms` on/off) | `wan` or `usb0` carrier is up (or DHCP pending), but upstream ping fails |
+| **No Uplink (Unplugged & No USB Tether)** | **Solid RED** | Neither `wan` nor `usb0` has physical carrier |
+| **Booting / Failsafe / Sysupgrade** | **Blink RED** / **Fast Blink RED** / **Blink BLUE** | Native OpenWrt `diag.sh` before `S96led` → `S97jio-led` take over |
+
+```sh
+# 1. Configure /etc/config/system LED entries (clears boot red at S96led)
+while uci -q delete system.@led[0]; do :; done
+uci set system.led_red=led && uci set system.led_red.name='Status Red' && uci set system.led_red.sysfs='red:status' && uci set system.led_red.trigger='none' && uci set system.led_red.default='0'
+uci set system.led_green=led && uci set system.led_green.name='Status Green' && uci set system.led_green.sysfs='green:status' && uci set system.led_green.trigger='none' && uci set system.led_green.default='0'
+uci set system.led_blue=led && uci set system.led_blue.name='Status Blue' && uci set system.led_blue.sysfs='blue:status' && uci set system.led_blue.trigger='none' && uci set system.led_blue.default='0'
+uci commit system
+
+# 2. Install /usr/sbin/jio-led-monitor + /etc/init.d/jio-led + hotplugs + /etc/sysupgrade.conf
+cat << 'EOF' > /usr/sbin/jio-led-monitor
+#!/bin/sh
+LED_RED="/sys/class/leds/red:status"
+LED_GREEN="/sys/class/leds/green:status"
+LED_BLUE="/sys/class/leds/blue:status"
+STATE_FILE="/tmp/jio-led.state"
+LOCK_FILE="/tmp/jio-led.lock"
+INTERVAL=10
+
+set_off() { [ -d "$1" ] || return 0; echo none > "$1/trigger" 2>/dev/null || true; echo 0 > "$1/brightness" 2>/dev/null || true; }
+set_solid() { [ -d "$1" ] || return 0; echo none > "$1/trigger" 2>/dev/null || true; echo 1 > "$1/brightness" 2>/dev/null || true; }
+set_blink() { [ -d "$1" ] || return 0; echo timer > "$1/trigger" 2>/dev/null || true; echo "$2" > "$1/delay_on" 2>/dev/null || true; echo "$3" > "$1/delay_off" 2>/dev/null || true; }
+
+apply_state() {
+	local target="$1" prev=""
+	[ -f "$STATE_FILE" ] && prev="$(cat "$STATE_FILE" 2>/dev/null)"
+	[ "$target" = "$prev" ] && return 0
+	case "$target" in
+		green_solid) set_off "$LED_RED"; set_off "$LED_BLUE"; set_solid "$LED_GREEN" ;;
+		blue_solid)  set_off "$LED_RED"; set_off "$LED_GREEN"; set_solid "$LED_BLUE" ;;
+		red_blink)   set_off "$LED_GREEN"; set_off "$LED_BLUE"; set_blink "$LED_RED" 500 500 ;;
+		red_solid|*) set_off "$LED_GREEN"; set_off "$LED_BLUE"; set_solid "$LED_RED" ;;
+	esac
+	echo "$target" > "$STATE_FILE"
+}
+
+check_ping() { ping -I "$1" -c 1 -W 2 1.1.1.1 >/dev/null 2>&1 || ping -I "$1" -c 1 -W 2 8.8.8.8 >/dev/null 2>&1; }
+
+evaluate_once() {
+	(
+		flock -n 9 || exit 0
+		local wan_carrier=0 usb_carrier=0 def_dev=""
+		[ -r /sys/class/net/wan/carrier ] && wan_carrier="$(cat /sys/class/net/wan/carrier 2>/dev/null || echo 0)"
+		[ -r /sys/class/net/usb0/carrier ] && usb_carrier="$(cat /sys/class/net/usb0/carrier 2>/dev/null || echo 0)"
+		def_dev="$(ip -4 route show default 2>/dev/null | awk -v wc="$wan_carrier" '$0 !~ /linkdown/ { for (i=1;i<=NF;i++) if ($i=="dev") { d=$(i+1); if ((d=="wan" && wc=="1") || d~/^usb/ || d~/^wwan/ || d~/^eth1/) { print d; exit } } }')"
+		if [ "$def_dev" = "wan" ] && [ "$wan_carrier" = "1" ]; then
+			check_ping wan && apply_state "green_solid" || apply_state "red_blink"
+			exit 0
+		fi
+		if [ -n "$def_dev" ] && [ "$def_dev" != "wan" ]; then
+			check_ping "$def_dev" && apply_state "blue_solid" || apply_state "red_blink"
+			exit 0
+		fi
+		if [ "$wan_carrier" = "1" ] || [ "$usb_carrier" = "1" ]; then apply_state "red_blink"; else apply_state "red_solid"; fi
+	) 9>"$LOCK_FILE"
+}
+
+if [ "$1" = "--once" ]; then evaluate_once; exit 0; fi
+rm -f "$STATE_FILE"
+while true; do evaluate_once; sleep "$INTERVAL"; done
+EOF
+chmod +x /usr/sbin/jio-led-monitor
+
+cat << 'EOF' > /etc/init.d/jio-led
+#!/bin/sh /etc/rc.common
+START=97
+STOP=10
+USE_PROCD=1
+start_service() { procd_open_instance; procd_set_param command /usr/sbin/jio-led-monitor; procd_set_param respawn 3600 5 5; procd_close_instance; }
+stop_service() { rm -f /tmp/jio-led.state; }
+EOF
+chmod +x /etc/init.d/jio-led
+
+cat << 'EOF' > /etc/hotplug.d/iface/99-jio-led
+case "$INTERFACE" in wan|tether) [ -x /usr/sbin/jio-led-monitor ] && ( sleep 1; /usr/sbin/jio-led-monitor --once ) & ;; esac
+EOF
+chmod +x /etc/hotplug.d/iface/99-jio-led
+
+cat << 'EOF' > /etc/hotplug.d/net/99-jio-led
+case "$INTERFACE" in wan|usb0) [ -x /usr/sbin/jio-led-monitor ] && ( sleep 1; /usr/sbin/jio-led-monitor --once ) & ;; esac
+EOF
+chmod +x /etc/hotplug.d/net/99-jio-led
+
+for p in /etc/init.d/jio-led /usr/sbin/jio-led-monitor /etc/hotplug.d/iface/99-jio-led /etc/hotplug.d/net/99-jio-led; do
+	grep -qxF "$p" /etc/sysupgrade.conf || echo "$p" >> /etc/sysupgrade.conf
+done
+/etc/init.d/led restart && /etc/init.d/jio-led enable && /etc/init.d/jio-led restart
+```
+
+---
+
 ## 8. Future OpenWrt Firmware Upgrades Without Headache (`25.12.7+` & `6J11` Snapshot)
 
 Once running official OpenWrt (`25.12.7+` on `6J01` or `SNAPSHOT` on `6J11`), future upgrades (`25.12.8`, newer `SNAPSHOT` builds, or `6J11` Snapshot → Future Official Stable) preserve your WireGuard, PBR, Wi-Fi, SQM, `nlbwmon`, and Carbon Edge configs automatically if you keep custom paths registered:
 
-1. **Protect custom scripts once:** Ensure `/opt/scripts`, `/etc/config/carbon_edge`, and *(on MediaTek `6J01` only)* `/etc/hotplug.d/net/99-aql-limit` appear in `/etc/sysupgrade.conf` (verify with `sysupgrade -l`).
+1. **Protect custom scripts once:** Ensure `/opt/scripts`, `/etc/config/carbon_edge`, `/etc/init.d/jio-led`, `/usr/sbin/jio-led-monitor`, `/etc/hotplug.d/iface/99-jio-led`, `/etc/hotplug.d/net/99-jio-led`, and *(on MediaTek `6J01` only)* `/etc/hotplug.d/net/99-aql-limit` appear in `/etc/sysupgrade.conf` (verify with `sysupgrade -l`).
 2. **Back up before upgrading:** `sysupgrade -b /tmp/pre-upgrade-backup.tar.gz` (or **System → Backup / Flash Firmware → Generate archive**).
 3. **1-Click Custom Firmware Upgrade (recommended):** Install `luci-app-attendedsysupgrade` + `owut`. Open **System → Attended Sysupgrade** in LuCI (or run `owut upgrade` over SSH) — OpenWrt builds a custom firmware image containing all your installed packages (`wpad-openssl`, `dnsmasq-full`, `wireguard-tools`, `pbr`, `nlbwmon`, `sqm-scripts`, `luci-app-attendedsysupgrade`), verifies SHA-256, flashes cleanly, and keeps all settings intact.
    - **`JIDU6J11` Snapshot Tip:** On `SNAPSHOT`, **always** use **`owut upgrade`** / **Attended Sysupgrade** (or generate a fresh matching image in **[Firmware Selector](https://firmware-selector.openwrt.org/?version=SNAPSHOT&target=qualcommbe%2Fipq95xx&id=jiorouter_ax6000-jidu6111)**) instead of manually upgrading kernel modules after days of snapshot drift; when the next OpenWrt stable branch adds `qualcommbe/ipq95xx`, `owut upgrade --version-to <stable>` migrates `6J11` cleanly off Snapshot onto Stable.
@@ -610,12 +807,28 @@ Once running official OpenWrt (`25.12.7+` on `6J01` or `SNAPSHOT` on `6J11`), fu
 
 ---
 
-## 9. Total Optimization Impact & Edge Cases Covered
+## 9. Live Measured Baseline, Total Optimization Impact & Edge Cases Covered
+
+### Live Verified Hardware Baseline (`OpenWrt 25.12.7 r33553-be3d18fc70` · Kernel `6.12.122`)
+
+| Live Metric | Router #1 (Main Gateway) | Router #2 (`OpenWrt-Node2` · `relayd`) |
+| :--- | :--- | :--- |
+| **Load Average (`1m / 5m / 15m`)** | **`0.02 / 0.02 / 0.00`** | **`0.00 / 0.00 / 0.00`** |
+| **RAM Used / Available (`Total`)** | `88,696 KiB` / `359,592 KiB` (`495,664 KiB`) | `77,768 KiB` / `375,452 KiB` (`495,664 KiB`) |
+| **`zram-swap` (`Swap`)** | `247,804 KiB` (`0` used) | `247,804 KiB` (`0` used) |
+| **Flash Storage (`/overlay`)** | **`12.6 MiB / 108.9 MiB` (`12%`, `91.6 MiB` free)** | **`10.8 MiB / 108.9 MiB` (`10%`, `93.4 MiB` free)** |
+| **Installed Packages** | `262` packages | `242` packages |
+| **Thermals (`cpu_thermal / phy0 / phy1`)** | `38.9 °C` / `53.0 °C` / `62.0 °C` | `38.7 °C` / `49.0 °C` / `58.0 °C` |
+| **SPI-NAND Health** | **`99.86% / 100%`** (`0` bad PEBs, `0` ECC fail) | **`99.97% / 100%`** (`0` bad PEBs, `0` ECC fail) |
+| **LuCI Theme & Status LED** | `Carbon Edge v1.0.0-r23` (`0%` idle CPU) · `green_solid` | `Carbon Edge v1.0.0-r23` (`0%` idle CPU) · `green_solid` |
+
+### Optimization Matrix & Edge Cases Prevented
 
 | Category | Optimization / Safeguard Applied | Real-World Impact & Edge Case Prevented |
 |---|---|---|
 | **Official Firmware & Security** | Upgraded `25.12-SNAPSHOT` (`6.12.94`) → **Official [`OpenWrt 25.12.7`](https://github.com/openwrt/openwrt/releases/tag/v25.12.7)** (`6.12.122`), `Attended Sysupgrade` + `owut` enabled | Patches critical `uhttpd` (`CVSS 9.8`), `dnsmasq 2.93`, `odhcpd`, & `nat46` CVEs; separates stable `JIDU6J01` vs `SNAPSHOT` `JIDU6J11` (`3.3V`/`1.8V` UART + SKU BDF) tracks |
-| **ISP Cutover & Dual Failover** | Cloned WAN MAC + static `wan` (`metric 0`) + USB `tether` (`usb0`, `metric 20`) + `ignore_routes_with_linkdown=1` + `network restart` | Zero ISP support ticket cutover; seamless automatic failover to Android/iPhone/MBIM USB tethering whenever fiber `wan` is unplugged (`dead linkdown`); avoids Windows NCSI cached `LocalNetwork` & stale `netifd` `"Unsupported protocol type"` |
+| **ISP Cutover & Dual Failover** | Cloned WAN MAC + static `wan` (`metric 0`) + USB `tether` (`usb0`, `metric 20`) + `ignore_routes_with_linkdown=1` + `network restart` + `strictorder='1'` DNS | Zero ISP support ticket cutover; seamless automatic failover to Android/iPhone/MBIM USB tethering whenever fiber `wan` is unplugged (`dead linkdown`); avoids Windows NCSI cached `LocalNetwork` & stale `netifd` `"Unsupported protocol type"`; honors strict DNS order (`<ISP_DNS>` or `1.1.1.1` primary) |
+| **IPv4-Only LAN & Secondary WDS** | `dhcp.lan.ra='disabled'`, `dhcp.lan.dhcpv6='disabled'`, `filter_aaaa='1'`, plus interference-free `20 MHz` secondary 2.4 GHz WDS checklist | Prevents mobile games/apps from hanging on non-routable `fdxx:...` ULA IPv6 & `AAAA` records on IPv4-only ISPs (100% reversible); keeps secondary WDS bridges (`DHCP OFF`, `EasyMesh OFF`, `Lock to AP`) free of rogue DHCP leaks and channel bleed |
 | **CPU, Wi-Fi & Queue Tuning** | `packet_steering='2'` (`rps_cpus=f`), `AQL 2500/2500 µs` (`phy0/1` + hotplug + `sysupgrade.conf`), `HE20`/`HE40`, `disassoc_low_ack='0'`, `uapsd='0'`, `dnsmasq cachesize=1000`, `flow_offloading='0'` | Eliminates single-core `CPU0` saturation, keeps Wi-Fi queues ultra-shallow (`0.07` CPU load, **Grade A** upload bloat without SQM, `0.35–0.56 ms` warm DNS), prevents mobile sleep drops, and ensures `fw4`/`pbr`/SQM rules are never bypassed |
 | **Optional Paid VPN Isolation** | Split-tunnel `wg_pia` (`route_allowed_ips='0'`), `vpnlan` (`192.168.20.1/24`), fail-closed `fw4` zone, `1340` TCP MSS clamp, `pbr 1.2.4-r4`, auto-recovering cron watchdog | 100% opt-in (off by default); zero IP/DNS leaks or MTU blackholes on approved VPN devices (even recovers cleanly over USB tethering) while gaming/home LAN stays low-latency direct |
 | **Modern UI (`Carbon Edge r23`)** | Isolated `/luci-static/carbon-edge`, `OLED` default, `Ctrl+K` fuzzy search, Privacy Mask, `650ms` hold-to-confirm, non-duplicated Temperature card, resynced topology wires, centered mobile `Save & Apply` pill, 3-column mobile `Realtime Graphs` summaries, opaque viewport-clamped tooltips, `scrollbar-gutter: stable` zero-shift shell/modals, phone Walk Test | `0%` idle router CPU daemon overhead, `43 / 43` (`100%`) verified routes + `64` 4-viewport layout checks (`0 px` overflow across mobile `390px`, tablet `768px`/`1024px`, & desktop `1440px`), instant rollback to `Bootstrap` / `Carbon` |
